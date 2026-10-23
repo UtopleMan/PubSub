@@ -9,6 +9,7 @@ public sealed class MessageRecorder
     public ConcurrentBag<GammaMessage> Gamma { get; } = new();
     public ConcurrentBag<SlowMessage> Slow { get; } = new();
     public ConcurrentBag<FailingMessage> Fail { get; } = new();
+    public ConcurrentBag<BroadcastMessage> Broadcast { get; } = new();
     public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource ReleaseSlow { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
@@ -56,5 +57,14 @@ public sealed class FailingConsumer(MessageRecorder recorder) : PubSub.ISubscrib
     {
         recorder.Fail.Add(message);
         throw new InvalidOperationException($"KMF lookup failed for {message.Symbol}");
+    }
+}
+
+public sealed class BroadcastConsumer(MessageRecorder recorder) : PubSub.ISubscribeTo<BroadcastMessage>
+{
+    public Task Handle(BroadcastMessage message, CancellationToken cancellationToken)
+    {
+        recorder.Broadcast.Add(message);
+        return Task.CompletedTask;
     }
 }

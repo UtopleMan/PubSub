@@ -23,6 +23,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     private readonly PubSubTopicAttribute _topic;
     private readonly ushort _prefetch;
     private readonly ushort _concurrency;
+    private readonly bool _isBroadcast;
     private readonly ILogger<RabbitMqConsumerHost<T, TConsumer>> _logger;
     private readonly string _queueName;
     private readonly string _errorQueueName;
@@ -36,19 +37,20 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         PubSubConnectionProvider connectionProvider,
         PubSubRabbitMqOptions options,
         IServiceProvider services,
-        PubSubTopicAttribute topic,
-        ushort prefetch,
-        ushort concurrency,
+        PubSubConsumerRegistration registration,
         ILogger<RabbitMqConsumerHost<T, TConsumer>> logger)
     {
         _connectionProvider = connectionProvider;
         _options = options;
         _services = services;
-        _topic = topic;
-        _prefetch = prefetch;
-        _concurrency = concurrency < 1 ? (ushort)1 : concurrency;
+        _topic = registration.Topic;
+        _prefetch = registration.Prefetch;
+        _concurrency = registration.Concurrency < 1 ? (ushort)1 : registration.Concurrency;
+        _isBroadcast = registration.IsBroadcast;
         _logger = logger;
-        _queueName = PubSubQueueNaming.ResolveQueueName(topic, typeof(TConsumer));
+        _queueName = registration.IsBroadcast
+            ? PubSubQueueNaming.ResolveBroadcastQueueName(registration.Topic, typeof(TConsumer))
+            : PubSubQueueNaming.ResolveQueueName(registration.Topic, typeof(TConsumer));
         _errorQueueName = $"{_queueName}.error";
         _queueTag = new KeyValuePair<string, object?>("queue", _queueName);
         PubSubDiagnostics.RegisterTracker(this);
@@ -74,21 +76,14 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
             exchange: _options.DeadLetterExchange, type: ExchangeType.Topic, durable: true, autoDelete: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        await _channel.QueueDeclareAsync(
-            queue: _queueName, durable: true, exclusive: false, autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        await _channel.QueueBindAsync(
-            queue: _queueName, exchange: _topic.Exchange, routingKey: _topic.RoutingKey,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        await _channel.QueueDeclareAsync(
-            queue: _errorQueueName, durable: true, exclusive: false, autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        await _channel.QueueBindAsync(
-            queue: _errorQueueName, exchange: _options.DeadLetterExchange, routingKey: _topic.RoutingKey,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (_isBroadcast)
+        {
+            await DeclareBroadcastQueueAsync(_channel, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await DeclareSharedQueuesAsync(_channel, cancellationToken).ConfigureAwait(false);
+        }
 
         await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _prefetch, global: false, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -108,6 +103,35 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         _logger.LogInformation(
             "Consumer {Handler} started on queue {Queue} with prefetch {Prefetch} concurrency {Concurrency} (consumer-tag {Tag})",
             typeof(TConsumer).FullName, _queueName, _prefetch, _concurrency, _consumerTag);
+    }
+
+    private async Task DeclareBroadcastQueueAsync(IChannel channel, CancellationToken cancellationToken)
+    {
+        await channel.QueueDeclareAsync(
+            queue: _queueName, durable: false, exclusive: true, autoDelete: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await channel.QueueBindAsync(
+            queue: _queueName, exchange: _topic.Exchange, routingKey: _topic.RoutingKey,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task DeclareSharedQueuesAsync(IChannel channel, CancellationToken cancellationToken)
+    {
+        await channel.QueueDeclareAsync(
+            queue: _queueName, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await channel.QueueBindAsync(
+            queue: _queueName, exchange: _topic.Exchange, routingKey: _topic.RoutingKey,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        await channel.QueueDeclareAsync(
+            queue: _errorQueueName, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await channel.QueueBindAsync(
+            queue: _errorQueueName, exchange: _options.DeadLetterExchange, routingKey: _topic.RoutingKey,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private async Task OnReceivedAsync(object sender, BasicDeliverEventArgs ea)
@@ -184,6 +208,13 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
 
     private async Task RouteToDlxAsync(IChannel _, BasicDeliverEventArgs ea, Exception exception, long startedMs, CancellationToken ct)
     {
+        // A broadcast copy has no error queue of its own: dead-lettered by routing key, it would land in
+        // the shared consumers' error queues, and a replay would deliver it to them a second time.
+        if (_isBroadcast)
+        {
+            return;
+        }
+
         var headers = new Dictionary<string, object?>(ea.BasicProperties?.Headers ?? new Dictionary<string, object?>())
         {
             ["x-exception-type"] = Encoding.UTF8.GetBytes(exception.GetType().FullName ?? exception.GetType().Name),

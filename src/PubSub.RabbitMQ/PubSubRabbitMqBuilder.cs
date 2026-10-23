@@ -70,15 +70,36 @@ public sealed class PubSubRabbitMqBuilder
         var concurrency = concurrencyOverride is { } c
             ? ClampToConsumerCount(c)
             : PubSubTopicResolver.ResolveConsumerConcurrency(typeof(TConsumer));
-        _consumers.Add(new PubSubConsumerRegistration(typeof(T), typeof(TConsumer), topic, prefetch, concurrency));
+        return AddConsumer<T, TConsumer>(new PubSubConsumerRegistration(typeof(T), typeof(TConsumer), topic, prefetch, concurrency));
+    }
+
+    /// <summary>
+    /// Every process gets its own copy of each message, on an exclusive, auto-delete queue that goes
+    /// with the process. Meant for notices that refresh in-memory state, such as a cache or a live view:
+    /// a message published while no process listens is lost, and a failed one is dropped, not dead-lettered.
+    /// </summary>
+    public PubSubRabbitMqBuilder SubscribeBroadcast<T, TConsumer>()
+        where T : class
+        where TConsumer : class, ISubscribeTo<T> =>
+        AddConsumer<T, TConsumer>(new PubSubConsumerRegistration(
+            typeof(T),
+            typeof(TConsumer),
+            PubSubTopicResolver.Resolve<T>(),
+            PubSubTopicResolver.ResolveConsumerPrefetch(typeof(TConsumer)),
+            PubSubTopicResolver.ResolveConsumerConcurrency(typeof(TConsumer)),
+            IsBroadcast: true));
+
+    private PubSubRabbitMqBuilder AddConsumer<T, TConsumer>(PubSubConsumerRegistration registration)
+        where T : class
+        where TConsumer : class, ISubscribeTo<T>
+    {
+        _consumers.Add(registration);
         _services.TryAddScoped<TConsumer>();
         _services.AddSingleton<IHostedService>(sp => new RabbitMqConsumerHost<T, TConsumer>(
             sp.GetRequiredService<PubSubConnectionProvider>(),
             sp.GetRequiredService<PubSubRabbitMqOptions>(),
             sp,
-            topic,
-            prefetch,
-            concurrency,
+            registration,
             sp.GetRequiredService<ILogger<RabbitMqConsumerHost<T, TConsumer>>>()));
         return this;
     }
@@ -94,4 +115,5 @@ public sealed record PubSubConsumerRegistration(
     Type ConsumerType,
     PubSubTopicAttribute Topic,
     ushort Prefetch,
-    ushort Concurrency);
+    ushort Concurrency,
+    bool IsBroadcast = false);

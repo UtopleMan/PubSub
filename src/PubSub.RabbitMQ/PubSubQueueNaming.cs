@@ -26,4 +26,11 @@ internal static class PubSubQueueNaming
     /// </summary>
     public static string ResolveQueueName(PubSubTopicAttribute topic, Type consumerType)
         => topic.Queue ?? $"{topic.Exchange}.{topic.RoutingKey}.{consumerType.FullName ?? consumerType.Name}";
+
+    /// <summary>
+    /// A broadcast queue belongs to one process, so replicas of the same consumer type must not share
+    /// it: the name adds a unique suffix to the shared default.
+    /// </summary>
+    public static string ResolveBroadcastQueueName(PubSubTopicAttribute topic, Type consumerType)
+        => $"{topic.Exchange}.{topic.RoutingKey}.{consumerType.FullName ?? consumerType.Name}.{Guid.NewGuid():N}";
 }

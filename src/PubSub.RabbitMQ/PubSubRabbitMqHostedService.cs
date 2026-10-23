@@ -41,7 +41,7 @@ internal sealed class PubSubRabbitMqHostedService(
             cancellationToken: cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Declared DLX {Dlx}", options.DeadLetterExchange);
 
-        foreach (var c in registrations.Consumers)
+        foreach (var c in registrations.Consumers.Where(c => !c.IsBroadcast))
         {
             var queue = PubSubQueueNaming.ResolveQueueName(c.Topic, c.ConsumerType);
             var errorQueue = $"{queue}.error";
