@@ -63,7 +63,7 @@ All four live in the shared `PubSub` package. A future `PubSub.Kafka` implementa
 | Connection | One `IConnection` per process. Native auto-recovery on. Exposed as DI singleton. |
 | Publishing | Confirms required. Per-publish deadline via linked CTS. Hung confirms throw `PubSubPublishTimeoutException`. |
 | Consuming | One `IChannel` per registration. `basic.qos = ConsumerPrefetch`. Handler resolved per-message from a `IServiceScope`. |
-| Broadcast | `SubscribeBroadcast<T, TConsumer>()` gives every process its own exclusive, auto-delete queue, so each replica receives every message; the queue goes with the process. No error queue: a failed broadcast message is dropped. |
+| Broadcast | `SubscribeBroadcast<T, TConsumer>()` gives every process its own exclusive, auto-delete queue, named by the broker, so each replica receives every message; the queue goes with the process. No error queue: a failed broadcast message is dropped. |
 | Acks | Success ⇒ `BasicAckAsync(deliveryTag, multiple: false)`. Failure ⇒ enriched DLX publish on a side channel + `BasicNackAsync(deliveryTag, multiple: false, requeue: false)`. |
 | Topology | Declared by every consumer host at `StartAsync` in deterministic order. Exchange → DLX → DLQ → DLQ binding → consumer queue + binding. Idempotent. |
 | Metrics | `pubsub.consumer.in_flight_age_ms` (observable gauge), `pubsub.publish.count`, `pubsub.consume.count`, `pubsub.dlq.publish.count` (counters). |

@@ -23,7 +23,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     private readonly PubSubTopicAttribute _topic;
     private readonly ushort _prefetch;
     private readonly ushort _concurrency;
-    private readonly bool _isBroadcast;
+    private readonly bool isBroadcast;
     private readonly ILogger<RabbitMqConsumerHost<T, TConsumer>> _logger;
     private readonly string _queueName;
     private readonly string _errorQueueName;
@@ -32,6 +32,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     private IChannel? _channel;
     private IChannel? _dlxChannel;
     private string? _consumerTag;
+    private string? broadcastQueueName;
 
     public RabbitMqConsumerHost(
         PubSubConnectionProvider connectionProvider,
@@ -46,17 +47,19 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         _topic = registration.Topic;
         _prefetch = registration.Prefetch;
         _concurrency = registration.Concurrency < 1 ? (ushort)1 : registration.Concurrency;
-        _isBroadcast = registration.IsBroadcast;
+        isBroadcast = registration.IsBroadcast;
         _logger = logger;
-        _queueName = registration.IsBroadcast
-            ? PubSubQueueNaming.ResolveBroadcastQueueName(registration.Topic, typeof(TConsumer))
-            : PubSubQueueNaming.ResolveQueueName(registration.Topic, typeof(TConsumer));
+        _queueName = PubSubQueueNaming.ResolveQueueName(registration.Topic, typeof(TConsumer));
         _errorQueueName = $"{_queueName}.error";
         _queueTag = new KeyValuePair<string, object?>("queue", _queueName);
         PubSubDiagnostics.RegisterTracker(this);
     }
 
-    public string QueueName => _queueName;
+    /// <summary>
+    /// The queue consumed from. A broadcast queue is named by the broker when it is declared, so until
+    /// then, and in telemetry, a broadcast consumer goes by the consumer's default queue name.
+    /// </summary>
+    public string QueueName => broadcastQueueName ?? _queueName;
     public string ErrorQueueName => _errorQueueName;
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -76,7 +79,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
             exchange: _options.DeadLetterExchange, type: ExchangeType.Topic, durable: true, autoDelete: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        if (_isBroadcast)
+        if (isBroadcast)
         {
             await DeclareBroadcastQueueAsync(_channel, cancellationToken).ConfigureAwait(false);
         }
@@ -95,23 +98,25 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         var consumer = new AsyncEventingBasicConsumer(_channel);
         consumer.ReceivedAsync += OnReceivedAsync;
         _consumerTag = await _channel.BasicConsumeAsync(
-            queue: _queueName,
+            queue: QueueName,
             autoAck: false,
             consumer: consumer,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Consumer {Handler} started on queue {Queue} with prefetch {Prefetch} concurrency {Concurrency} (consumer-tag {Tag})",
-            typeof(TConsumer).FullName, _queueName, _prefetch, _concurrency, _consumerTag);
+            typeof(TConsumer).FullName, QueueName, _prefetch, _concurrency, _consumerTag);
     }
 
     private async Task DeclareBroadcastQueueAsync(IChannel channel, CancellationToken cancellationToken)
     {
-        await channel.QueueDeclareAsync(
-            queue: _queueName, durable: false, exclusive: true, autoDelete: true,
+        // An empty name lets the broker generate a unique one, so replicas of the same consumer never share it.
+        var declared = await channel.QueueDeclareAsync(
+            queue: string.Empty, durable: false, exclusive: true, autoDelete: true,
             cancellationToken: cancellationToken).ConfigureAwait(false);
+        broadcastQueueName = declared.QueueName;
         await channel.QueueBindAsync(
-            queue: _queueName, exchange: _topic.Exchange, routingKey: _topic.RoutingKey,
+            queue: broadcastQueueName, exchange: _topic.Exchange, routingKey: _topic.RoutingKey,
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
@@ -210,7 +215,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     {
         // A broadcast copy has no error queue of its own: dead-lettered by routing key, it would land in
         // the shared consumers' error queues, and a replay would deliver it to them a second time.
-        if (_isBroadcast)
+        if (isBroadcast)
         {
             return;
         }

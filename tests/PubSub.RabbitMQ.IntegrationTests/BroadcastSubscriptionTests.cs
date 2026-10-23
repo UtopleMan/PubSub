@@ -47,6 +47,21 @@ public class BroadcastSubscriptionTests(RabbitMqFixture rmq)
         await WaitForAsync(async () => !await QueueExistsAsync(queue), TimeSpan.FromSeconds(10));
     }
 
+    [Fact]
+    public async Task A_broadcast_subscribers_queue_is_named_by_the_broker()
+    {
+        using var host = BroadcastHost();
+        await host.StartAsync();
+
+        var queue = host.Services.GetServices<IHostedService>()
+            .OfType<RabbitMqConsumerHost<BroadcastMessage, BroadcastConsumer>>()
+            .Single()
+            .QueueName;
+        queue.ShouldStartWith("amq.gen-");
+
+        await host.StopAsync();
+    }
+
     private IHost BroadcastHost() =>
         HostBuilder.Build(rmq.ConnectionString, b =>
         {
