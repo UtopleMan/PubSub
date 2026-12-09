@@ -33,6 +33,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     private IChannel? _dlxChannel;
     private string? _consumerTag;
     private string? broadcastQueueName;
+    private readonly CancellationTokenSource stopping = new();
 
     public RabbitMqConsumerHost(
         PubSubConnectionProvider connectionProvider,
@@ -65,39 +66,45 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var conn = await _connectionProvider.GetOrOpenAsync(cancellationToken).ConfigureAwait(false);
-        _channel = await conn.CreateChannelAsync(
+        _dlxChannel = await conn.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: false, publisherConfirmationTrackingEnabled: false),
+            cancellationToken).ConfigureAwait(false);
+        await OpenConsumerChannelAsync(conn, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task OpenConsumerChannelAsync(IConnection conn, CancellationToken cancellationToken)
+    {
+        var channel = await conn.CreateChannelAsync(
             new CreateChannelOptions(
                 publisherConfirmationsEnabled: true,
                 publisherConfirmationTrackingEnabled: true,
                 consumerDispatchConcurrency: _concurrency),
             cancellationToken).ConfigureAwait(false);
 
-        await _channel.ExchangeDeclareAsync(
+        await channel.ExchangeDeclareAsync(
             exchange: _topic.Exchange, type: ExchangeType.Topic, durable: true, autoDelete: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        await _channel.ExchangeDeclareAsync(
+        await channel.ExchangeDeclareAsync(
             exchange: _options.DeadLetterExchange, type: ExchangeType.Topic, durable: true, autoDelete: false,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (isBroadcast)
         {
-            await DeclareBroadcastQueueAsync(_channel, cancellationToken).ConfigureAwait(false);
+            await DeclareBroadcastQueueAsync(channel, cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            await DeclareSharedQueuesAsync(_channel, cancellationToken).ConfigureAwait(false);
+            await DeclareSharedQueuesAsync(channel, cancellationToken).ConfigureAwait(false);
         }
 
-        await _channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _prefetch, global: false, cancellationToken: cancellationToken)
+        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _prefetch, global: false, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        _dlxChannel = await conn.CreateChannelAsync(
-            new CreateChannelOptions(publisherConfirmationsEnabled: false, publisherConfirmationTrackingEnabled: false),
-            cancellationToken).ConfigureAwait(false);
-
-        var consumer = new AsyncEventingBasicConsumer(_channel);
+        channel.ChannelShutdownAsync += (_, args) => OnChannelShutdownAsync(conn, channel, args);
+        _channel = channel;
+        var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += OnReceivedAsync;
-        _consumerTag = await _channel.BasicConsumeAsync(
+        _consumerTag = await channel.BasicConsumeAsync(
             queue: QueueName,
             autoAck: false,
             consumer: consumer,
@@ -106,6 +113,51 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         _logger.LogInformation(
             "Consumer {Handler} started on queue {Queue} with prefetch {Prefetch} concurrency {Concurrency} (consumer-tag {Tag})",
             typeof(TConsumer).FullName, QueueName, _prefetch, _concurrency, _consumerTag);
+    }
+
+    // The connection's automatic recovery reopens a channel only when the connection itself drops. A channel
+    // the broker closes on its own, as on an acknowledgement timeout, stays closed and the consumer is gone.
+    private Task OnChannelShutdownAsync(IConnection conn, IChannel channel, ShutdownEventArgs args)
+    {
+        if (args.Initiator == ShutdownInitiator.Application || stopping.IsCancellationRequested
+            || conn.CloseReason is not null || !ReferenceEquals(channel, _channel))
+        {
+            return Task.CompletedTask;
+        }
+
+        _logger.LogWarning("Consumer channel of {Handler} on queue {Queue} closed by {Initiator}: {ReplyCode} {ReplyText}; reopening",
+            typeof(TConsumer).FullName, QueueName, args.Initiator, args.ReplyCode, args.ReplyText);
+        _ = Task.Run(() => ReopenConsumerChannelAsync(channel, stopping.Token));
+        return Task.CompletedTask;
+    }
+
+    private async Task ReopenConsumerChannelAsync(IChannel closed, CancellationToken cancellationToken)
+    {
+        var delay = TimeSpan.FromSeconds(1);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                var conn = await _connectionProvider.GetOrOpenAsync(cancellationToken).ConfigureAwait(false);
+                if (conn.IsOpen)
+                {
+                    await OpenConsumerChannelAsync(conn, cancellationToken).ConfigureAwait(false);
+                    closed.Dispose();
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Reopening the consumer channel of {Handler} failed; retrying", typeof(TConsumer).FullName);
+            }
+
+            delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
+        }
     }
 
     private async Task DeclareBroadcastQueueAsync(IChannel channel, CancellationToken cancellationToken)
@@ -141,7 +193,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
 
     private async Task OnReceivedAsync(object sender, BasicDeliverEventArgs ea)
     {
-        var channel = _channel ?? throw new InvalidOperationException("Channel not open.");
+        var channel = ((AsyncEventingBasicConsumer)sender).Channel;
         var startedMs = Environment.TickCount64;
         _inFlightStartedAtMs[ea.DeliveryTag] = startedMs;
 
@@ -185,6 +237,11 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
             PubSubDiagnostics.ConsumeCount.Add(1,
                 new KeyValuePair<string, object?>("queue", _queueName),
                 new KeyValuePair<string, object?>("outcome", "acked"));
+        }
+        catch (Exception ex) when (!channel.IsOpen)
+        {
+            _logger.LogWarning(ex, "Channel of {Handler} closed before delivery {DeliveryTag} was settled; the broker redelivers it",
+                typeof(TConsumer).FullName, ea.DeliveryTag);
         }
         catch (Exception ex)
         {
@@ -261,6 +318,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await stopping.CancelAsync().ConfigureAwait(false);
         if (_channel is not null)
         {
             try
@@ -284,6 +342,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
     public async ValueTask DisposeAsync()
     {
         PubSubDiagnostics.UnregisterTracker(this);
+        stopping.Dispose();
         if (_channel is not null)
         {
             try { await _channel.CloseAsync().ConfigureAwait(false); } catch { }

@@ -20,3 +20,9 @@ public sealed record FailOnceMessage(string Symbol);
 
 [PubSub.PubSubTopic("test.broadcast", Exchange = "pubsub.itests")]
 public sealed record BroadcastMessage(string Marker);
+
+[PubSub.PubSubTopic("test.stalled", Exchange = "pubsub.itests")]
+public sealed record StalledMessage(int Id);
+
+[PubSub.PubSubTopic("test.reconnected", Exchange = "pubsub.itests")]
+public sealed record ReconnectedMessage(int Id);

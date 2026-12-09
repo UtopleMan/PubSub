@@ -10,8 +10,11 @@ public sealed class MessageRecorder
     public ConcurrentBag<SlowMessage> Slow { get; } = new();
     public ConcurrentBag<FailingMessage> Fail { get; } = new();
     public ConcurrentBag<BroadcastMessage> Broadcast { get; } = new();
+    public ConcurrentBag<StalledMessage> Stalled { get; } = new();
+    public ConcurrentBag<ReconnectedMessage> Reconnected { get; } = new();
     public TaskCompletionSource SlowStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource ReleaseSlow { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource ReleaseStalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
 public sealed class AlphaConsumer(MessageRecorder recorder) : PubSub.ISubscribeTo<AlphaMessage>
@@ -65,6 +68,28 @@ public sealed class BroadcastConsumer(MessageRecorder recorder) : PubSub.ISubscr
     public Task Handle(BroadcastMessage message, CancellationToken cancellationToken)
     {
         recorder.Broadcast.Add(message);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class StalledConsumer(MessageRecorder recorder) : PubSub.ISubscribeTo<StalledMessage>
+{
+    public async Task Handle(StalledMessage message, CancellationToken cancellationToken)
+    {
+        if (message.Id == 1)
+        {
+            await recorder.ReleaseStalled.Task;
+        }
+
+        recorder.Stalled.Add(message);
+    }
+}
+
+public sealed class ReconnectedConsumer(MessageRecorder recorder) : PubSub.ISubscribeTo<ReconnectedMessage>
+{
+    public Task Handle(ReconnectedMessage message, CancellationToken cancellationToken)
+    {
+        recorder.Reconnected.Add(message);
         return Task.CompletedTask;
     }
 }
