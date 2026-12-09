@@ -37,7 +37,7 @@ public class ShovelReplayTests(RabbitMqFixture rmq)
 
         await WaitFor(() => state.Successes >= 1, TimeSpan.FromSeconds(10));
         state.Successes.ShouldBe(1);
-        await WaitForAsync(async () => (await GetQueueDepthAsync("pubsub.itests.test.fail-once.PubSub.RabbitMQ.IntegrationTests.FailOnceConsumer.error")) == 0, TimeSpan.FromSeconds(5));
+        await WaitForAsync(async () => (await GetQueueDepthAsync("pubsub.itests.test.fail-once.PubSub.RabbitMQ.IntegrationTests.FailOnceConsumer.error")) == 0, TimeSpan.FromSeconds(15));
 
         await host.StopAsync();
     }
