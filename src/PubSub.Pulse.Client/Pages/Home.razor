@@ -146,9 +146,7 @@
     private async Task ToggleThemeAsync()
     {
         _light = !_light;
-#pragma warning disable BL0016
         await Js.InvokeVoidAsync("document.documentElement.setAttribute", "class", _light ? "light" : "dark");
-#pragma warning restore BL0016
     }
 
     public void Dispose() => _cts?.Cancel();
