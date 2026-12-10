@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <!-- net11.0 rather than netstandard2.0 (Analytics#248): dotnet build runs the compiler on the SDK's runtime,
+         so the generator only loads under the .NET 11 SDK. Visual Studio's .NET Framework compiler cannot load it.
+         RS1041 warns about exactly that, so it is suppressed. -->
+    <TargetFramework>net11.0</TargetFramework>
+    <NoWarn>$(NoWarn);RS1041</NoWarn>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
