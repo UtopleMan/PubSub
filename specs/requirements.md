@@ -96,7 +96,8 @@ The above targets force specific design decisions that must hold across every im
 
 ### Non-goals
 
-- Request/reply, RPC, sagas, in-memory transport. The library does pub/sub only.
+- Request/reply, RPC, sagas. The library does pub/sub only.
+- In-memory transport is for tests only: single process, not durable, not a production transport.
 - Multi-broker routing (publish-to-one-broker-consume-from-another). One bus instance maps to one broker.
 - Topic-pattern subscriptions for one consumer (e.g. `consume("market.*")`). One `ISubscribeTo<T>` ↔ one routing-key.
 

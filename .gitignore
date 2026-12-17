@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # macOS
 .DS_Store
+
+# Reqnroll generated code-behind
+*.feature.cs
