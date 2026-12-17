@@ -16,16 +16,22 @@ public sealed class InMemoryTransport : IDisposable
     private readonly List<object> published = [];
     private readonly List<InMemoryDeadLetter> deadLetters = [];
     private readonly ConcurrentQueue<InMemoryEnvelope> queue = new();
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly SemaphoreSlim publishGate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
 
+    // Captured once so a drain still running when the transport is disposed can hand consumers the cancelled token.
+    private readonly CancellationToken lifetimeToken;
+    private int activeOuterPublishes;
+    private bool isDisposed;
+
     // Set only inside DrainAsync, so it flows into consumers but never back out to the outer publisher.
-    private readonly AsyncLocal<bool> delivering = new();
+    private readonly AsyncLocal<bool> isDelivering = new();
 
     internal InMemoryTransport(IServiceProvider services, IReadOnlyList<InMemorySubscription> subscriptions)
     {
         this.services = services;
         this.subscriptions = subscriptions;
+        lifetimeToken = lifetime.Token;
     }
 
     /// <summary>Every message of contract <typeparamref name="T"/> published so far, in publish order.</summary>
@@ -49,45 +55,106 @@ public sealed class InMemoryTransport : IDisposable
         }
     }
 
-    /// <summary>Cancels the token every consumer received, as a broker connection closing would.</summary>
+    /// <summary>
+    /// Cancels the token every consumer received, as a broker connection closing would. A cascade already running
+    /// completes with that token; a later outer publish throws <see cref="ObjectDisposedException"/>.
+    /// </summary>
     public void Dispose()
     {
+        bool isIdle;
+        lock (recordGate)
+        {
+            if (isDisposed)
+            {
+                return;
+            }
+            isDisposed = true;
+            isIdle = activeOuterPublishes == 0;
+        }
         lifetime.Cancel();
-        lifetime.Dispose();
+        if (isIdle)
+        {
+            DisposeResources();
+        }
     }
 
     internal async Task PublishAsync<T>(T message, CancellationToken cancellationToken) where T : class
     {
+        if (isDelivering.Value)
+        {
+            queue.Enqueue(Record(message));
+            return;
+        }
+
+        BeginOuterPublish();
+        try
+        {
+            InMemoryEnvelope envelope = Record(message);
+            await publishGate.WaitAsync(cancellationToken);
+            try
+            {
+                queue.Enqueue(envelope);
+                await DrainAsync();
+            }
+            finally
+            {
+                publishGate.Release();
+            }
+        }
+        finally
+        {
+            EndOuterPublish();
+        }
+    }
+
+    private InMemoryEnvelope Record<T>(T message) where T : class
+    {
         var topic = PubSubTopicResolver.Resolve(typeof(T));
-        var body = PubSubDispatcherRegistry.GetOrFallback<T>().Serialize(message);
+        byte[] body = PubSubDispatcherRegistry.GetOrFallback<T>().Serialize(message);
         lock (recordGate)
         {
             published.Add(message);
         }
-        var routingKey = message is IRoutingKeyProvider provider ? provider.GetRoutingKey() : topic.RoutingKey;
-        var envelope = new InMemoryEnvelope(topic.Exchange, routingKey, body);
-        if (delivering.Value)
-        {
-            queue.Enqueue(envelope);
-            return;
-        }
+        string routingKey = message is IRoutingKeyProvider provider ? provider.GetRoutingKey() : topic.RoutingKey;
+        return new InMemoryEnvelope(topic.Exchange, routingKey, body);
+    }
 
-        await gate.WaitAsync(cancellationToken);
-        try
+    private void BeginOuterPublish()
+    {
+        lock (recordGate)
         {
-            queue.Enqueue(envelope);
-            await DrainAsync();
-        }
-        finally
-        {
-            gate.Release();
+            ObjectDisposedException.ThrowIf(isDisposed, this);
+            activeOuterPublishes++;
         }
     }
 
+    // The last outer publish to finish after Dispose frees the gate and the lifetime, so neither is disposed under it.
+    private void EndOuterPublish()
+    {
+        bool isLastAfterDispose;
+        lock (recordGate)
+        {
+            activeOuterPublishes--;
+            isLastAfterDispose = isDisposed && activeOuterPublishes == 0;
+        }
+        if (isLastAfterDispose)
+        {
+            DisposeResources();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        publishGate.Dispose();
+        lifetime.Dispose();
+    }
+
+    // Takes no publisher token on purpose: a cascade runs to completion, as cancelling between messages would strand
+    // the rest of the queue, and consumers get the transport's lifetime token instead.
     private async Task DrainAsync()
     {
-        delivering.Value = true;
-        while (queue.TryDequeue(out var envelope))
+        isDelivering.Value = true;
+        while (queue.TryDequeue(out InMemoryEnvelope? envelope))
         {
             await DeliverAsync(envelope);
         }
@@ -95,10 +162,10 @@ public sealed class InMemoryTransport : IDisposable
 
     private async Task DeliverAsync(InMemoryEnvelope envelope)
     {
-        var firstSubscriptionPerQueue = subscriptions
+        IEnumerable<InMemorySubscription> firstSubscriptionPerQueue = subscriptions
             .Where(s => s.Exchange == envelope.Exchange && s.RoutingKey == envelope.RoutingKey)
             .DistinctBy(s => s.Queue);
-        foreach (var subscription in firstSubscriptionPerQueue)
+        foreach (InMemorySubscription subscription in firstSubscriptionPerQueue)
         {
             await DeliverAsync(subscription, envelope.Body);
         }
@@ -106,7 +173,7 @@ public sealed class InMemoryTransport : IDisposable
 
     private async Task DeliverAsync(InMemorySubscription subscription, byte[] body)
     {
-        if (await subscription.Deliver(services, body, lifetime.Token) is not { } failure)
+        if (await subscription.Deliver(services, body, lifetimeToken) is not { } failure)
         {
             return;
         }
