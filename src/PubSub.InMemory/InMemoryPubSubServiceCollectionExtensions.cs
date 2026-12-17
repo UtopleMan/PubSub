@@ -21,7 +21,7 @@ public static class InMemoryPubSubServiceCollectionExtensions
         var builder = new InMemoryPubSubBuilder(services);
         configure(builder);
 
-        services.AddSingleton(sp => new InMemoryTransport(sp, builder.Subscriptions));
+        services.TryAddSingleton(sp => new InMemoryTransport(sp, [.. sp.GetServices<InMemorySubscription>()]));
         return services;
     }
 

@@ -5,10 +5,6 @@ namespace PubSub.InMemory;
 
 internal sealed class InMemoryPubSubBuilder(IServiceCollection services) : IPubSubBuilder
 {
-    private readonly List<InMemorySubscription> subscriptions = [];
-
-    public IReadOnlyList<InMemorySubscription> Subscriptions => subscriptions;
-
     public IPubSubBuilder Publish<T>() where T : class
     {
         PubSubTopicResolver.Resolve(typeof(T));
@@ -27,6 +23,11 @@ internal sealed class InMemoryPubSubBuilder(IServiceCollection services) : IPubS
         return this;
     }
 
+    /// <summary>
+    /// <paramref name="concurrencyOverride"/> and <paramref name="prefetchOverride"/> are accepted for parity with
+    /// RabbitMQ and ignored: the in-memory transport delivers one message at a time to completion, so there is no
+    /// concurrency or prefetch to tune.
+    /// </summary>
     public IPubSubBuilder Subscribe<T, TConsumer>(
         string? queueName = null, int? concurrencyOverride = null, int? prefetchOverride = null)
         where T : class
@@ -42,7 +43,8 @@ internal sealed class InMemoryPubSubBuilder(IServiceCollection services) : IPubS
         where T : class
         where TConsumer : class, ISubscribeTo<T>
     {
-        subscriptions.Add(subscription);
+        // Registered in the container rather than held here, so a second AddPubSubInMemory call adds to the first.
+        services.AddSingleton(subscription);
         services.TryAddScoped<TConsumer>();
         return this;
     }
