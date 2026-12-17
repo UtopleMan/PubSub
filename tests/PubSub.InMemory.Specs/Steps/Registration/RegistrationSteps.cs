@@ -5,15 +5,15 @@ using Shouldly;
 namespace PubSub.InMemory.Specs.Steps.Registration;
 
 [Binding]
-public sealed class RegistrationSteps(TransportWorld world, TransportRegistrationWorld registration)
+public sealed class RegistrationSteps(PublishModeWorld modes, TransportRegistrationWorld registration)
 {
     [Given("a {word} contract {word} and a consumer of {word}")]
     public void GivenAModeContractAndAConsumer(string mode, string contract, string consumerContract) =>
-        world.SubscribeModeContract(mode, contract);
+        modes.SubscribeModeContract(mode, contract);
 
     [When("{word} is published through {word}")]
     public Task WhenIsPublishedThrough(string contract, string publisherInterface) =>
-        world.PublishThroughAsync(contract, publisherInterface);
+        modes.PublishThroughAsync(contract, publisherInterface);
 
     [When("the {word} transport and then the {word} transport are added to one service collection")]
     public void WhenTwoTransportsAreAdded(string first, string second) => registration.AddTransports(first, second);
@@ -23,5 +23,5 @@ public sealed class RegistrationSteps(TransportWorld world, TransportRegistratio
 
     [Then("resolving {word} fails")]
     public void ThenResolvingFails(string publisherInterface) =>
-        Should.Throw<InvalidOperationException>(() => world.ResolvePublisher(publisherInterface));
+        Should.Throw<InvalidOperationException>(() => modes.ResolvePublisher(publisherInterface));
 }

@@ -2,10 +2,24 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace PubSub.InMemory.Specs.Infrastructure;
 
+/// <summary>
+/// The host every topic's world shares: the registrations, the container built from them, the test contracts by
+/// name, and what a publish through the seam returned.
+/// </summary>
 public sealed class TransportWorld : IDisposable
 {
     private readonly List<Action<IPubSubBuilder>> registrations = [];
-    private readonly Dictionary<string, Type> modeContracts = [];
+    private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+    private readonly Dictionary<string, Type> contracts = new()
+    {
+        ["A"] = typeof(A),
+        ["B"] = typeof(B),
+        ["B1"] = typeof(B1),
+        ["B2"] = typeof(B2),
+        ["C"] = typeof(C),
+        ["D"] = typeof(D),
+        ["X"] = typeof(X),
+    };
     private ServiceProvider? provider;
 
     public Recorder Recorder { get; } = new();
@@ -18,10 +32,6 @@ public sealed class TransportWorld : IDisposable
 
     public Exception? PublishFailure { get; private set; }
 
-    public Exception? ConsumerFailure { get; private set; }
-
-    public bool PublishedUndeserializableBody { get; private set; }
-
     public IReadOnlyList<InMemoryDeadLetter> DeadLetters => Transport.DeadLetters;
 
     private InMemoryTransport Transport => Provider.GetRequiredService<InMemoryTransport>();
@@ -30,113 +40,58 @@ public sealed class TransportWorld : IDisposable
 
     public void Register(Action<IPubSubBuilder> registration) => registrations.Add(registration);
 
-    public void SubscribeConsumerOf(string contract) => Register(contract switch
-    {
-        "A" => b => b.Subscribe<A, ConsumerOf<A>>(),
-        "B" => b => b.Subscribe<B, ConsumerOf<B>>(),
-        "B1" => b => b.Subscribe<B1, ConsumerOf<B1>>(),
-        "B2" => b => b.Subscribe<B2, ConsumerOf<B2>>(),
-        "C" => b => b.Subscribe<C, ConsumerOf<C>>(),
-        "D" => b => b.Subscribe<D, ConsumerOf<D>>(),
-        _ => throw UnknownContract(contract),
-    });
+    /// <summary>Lets a scenario's name, such as A, stand for another contract type, such as one per publish mode.</summary>
+    public void MapContract(string contract, Type contractType) => contracts[contract] = contractType;
 
-    public void SubscribeConsumerOf(string contract, IReadOnlyList<string> publishes)
-    {
-        SubscribeConsumerOf(contract);
-        foreach (var followUp in publishes)
-        {
-            RegisterPublisherOf(followUp);
-        }
-        FollowUps.Add(ContractTypeOf(contract), publishes);
-    }
-
-    public void SubscribeFailingConsumerOf(string contract, IReadOnlyList<string> publishes)
-    {
-        SubscribeConsumerOf(contract, publishes);
-        ConsumerFailure = new InvalidOperationException($"The consumer of {contract} failed.");
-        FollowUps.FailWith(ContractTypeOf(contract), ConsumerFailure);
-    }
-
-    public void RegisterPublisherOf(string contract) => Register(contract switch
-    {
-        "B" => b => b.Publish<B>(),
-        "B1" => b => b.Publish<B1>(),
-        "B2" => b => b.Publish<B2>(),
-        "C" => b => b.Publish<C>(),
-        "D" => b => b.Publish<D>(),
-        "X" => b => b.Publish<X>(),
-        _ => throw UnknownContract(contract),
-    });
-
-    public void SubscribeModeContract(string mode, string contract)
-    {
-        modeContracts[contract] = mode switch
-        {
-            "ConfirmPerMessage" => SubscribeRecordingConsumerOf<ConfirmPerMessageA>(),
-            "Batched" => SubscribeRecordingConsumerOf<BatchedA>(),
-            "FireAndForget" => SubscribeRecordingConsumerOf<FireAndForgetA>(),
-            _ => throw new ArgumentException($"No publish mode named {mode}.", nameof(mode)),
-        };
-    }
-
-    public object ResolvePublisher(string publisherInterface) =>
-        Provider.GetRequiredService(PublisherTypeOf(publisherInterface));
-
-    public Task PublishThroughAsync(string contract, string publisherInterface)
-    {
-        var message = Activator.CreateInstance(modeContracts[contract], "hello")!;
-        return CaptureAsync(message, () => (Task)PublisherTypeOf(publisherInterface)
-            .GetMethod("PublishAsync")!
-            .Invoke(ResolvePublisher(publisherInterface), [message, CancellationToken.None])!);
-    }
+    public Type ContractTypeOf(string contract) =>
+        contracts.TryGetValue(contract, out Type? contractType)
+            ? contractType
+            : throw new ArgumentException($"No test contract named {contract}.", nameof(contract));
 
     public Type ConsumerTypeOf(string contract) =>
         typeof(ConsumerOf<>).MakeGenericType(ContractTypeOf(contract));
 
-    public string QueueOf(string contract)
+    public void SubscribeConsumerOf(string contract)
     {
-        var topic = PubSubTopicResolver.Resolve(ContractTypeOf(contract));
-        return $"{topic.Exchange}.{topic.RoutingKey}.{ConsumerTypeOf(contract).FullName}";
+        Type contractType = ContractTypeOf(contract);
+        Register(b => typeof(IPubSubBuilder).GetMethod(nameof(IPubSubBuilder.Subscribe))!
+            .MakeGenericMethod(contractType, ConsumerTypeOf(contract))
+            .Invoke(b, [null, null, null]));
     }
 
-    public Type ContractTypeOf(string contract) => contract switch
+    public void RegisterPublisherOf(string contract)
     {
-        _ when modeContracts.TryGetValue(contract, out var modeContract) => modeContract,
-        "A" => typeof(A),
-        "B" => typeof(B),
-        "B1" => typeof(B1),
-        "B2" => typeof(B2),
-        "C" => typeof(C),
-        "D" => typeof(D),
-        _ => throw UnknownContract(contract),
-    };
-
-    public IReadOnlyList<object> RecordedAsPublished(string contract) => contract switch
-    {
-        "A" => Transport.Published<A>(),
-        _ => throw UnknownContract(contract),
-    };
-
-    public Task PublishAsync(string contract) => contract switch
-    {
-        "A" => PublishAsync(new A("hello")),
-        "X" => PublishAsync(new X(typeof(A))),
-        _ => throw UnknownContract(contract),
-    };
-
-    public Task PublishUndeserializableAsync(string contract)
-    {
-        PublishedUndeserializableBody = true;
-        return contract switch
-        {
-            "A" => PublishAsync(new A(UndeserializableText.Value)),
-            _ => throw UnknownContract(contract),
-        };
+        Type contractType = ContractTypeOf(contract);
+        Register(b => typeof(IPubSubBuilder).GetMethod(nameof(IPubSubBuilder.Publish))!
+            .MakeGenericMethod(contractType)
+            .Invoke(b, []));
     }
 
-    public Task PublishAsync<T>(T message) where T : class =>
-        CaptureAsync(message, () => Provider.GetRequiredService<IPublish<T>>().PublishAsync(message));
+    public IReadOnlyList<object> RecordedAsPublished(string contract) =>
+        [.. Transport.Published<object>().Where(m => m.GetType() == ContractTypeOf(contract))];
+
+    public object ResolvePublisher(Type publisherType) => Provider.GetRequiredService(publisherType);
+
+    public Task PublishAsync(string contract) => PublishAsync(SampleOf(ContractTypeOf(contract), "hello"));
+
+    public Task PublishAsync(object message) =>
+        PublishThroughAsync(message, typeof(IPublish<>).MakeGenericType(message.GetType()));
+
+    public Task PublishThroughAsync(object message, Type publisherType) =>
+        CaptureAsync(message, () => (Task)publisherType
+            .GetMethod("PublishAsync")!
+            .Invoke(ResolvePublisher(publisherType), [message, timeout.Token])!);
+
+    public static object SampleOf(Type contractType, string text) =>
+        contractType == typeof(X) ? new X(typeof(A))
+        : contractType == typeof(A) ? new A(text)
+        : Activator.CreateInstance(contractType, text)!;
+
+    public void Dispose()
+    {
+        provider?.Dispose();
+        timeout.Dispose();
+    }
 
     private async Task CaptureAsync(object message, Func<Task> publish)
     {
@@ -145,14 +100,13 @@ public sealed class TransportWorld : IDisposable
         {
             await publish();
         }
+        // The scenario asserts on whatever the publish threw, so every exception is captured rather than thrown.
         catch (Exception exception)
         {
             PublishFailure = exception;
         }
         HandledWhenPublishReturned = Recorder.Deliveries;
     }
-
-    public void Dispose() => provider?.Dispose();
 
     private ServiceProvider Build()
     {
@@ -170,28 +124,4 @@ public sealed class TransportWorld : IDisposable
         });
         return services.BuildServiceProvider();
     }
-
-    private Type SubscribeRecordingConsumerOf<T>() where T : class
-    {
-        Register(b => b.Publish<T>().Subscribe<T, ConsumerOf<T>>());
-        return typeof(T);
-    }
-
-    private Type PublisherTypeOf(string publisherInterface)
-    {
-        var open = publisherInterface.IndexOf('<');
-        var contract = publisherInterface[(open + 1)..^1];
-        var contractType = ContractTypeOf(contract);
-        var publisherType = publisherInterface[..open] switch
-        {
-            "IPublish" => typeof(IPublish<>),
-            "IBatchPublish" => typeof(IBatchPublish<>),
-            "IFireAndForgetPublish" => typeof(IFireAndForgetPublish<>),
-            _ => throw new ArgumentException($"No publisher interface named {publisherInterface}.", nameof(publisherInterface)),
-        };
-        return publisherType.MakeGenericType(contractType);
-    }
-
-    private static ArgumentException UnknownContract(string contract) =>
-        new($"No test contract or consumer for {contract}.", nameof(contract));
 }

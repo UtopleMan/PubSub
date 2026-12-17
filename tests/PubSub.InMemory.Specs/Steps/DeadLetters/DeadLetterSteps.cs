@@ -6,26 +6,26 @@ using Shouldly;
 namespace PubSub.InMemory.Specs.Steps.DeadLetters;
 
 [Binding]
-public sealed class DeadLetterSteps(TransportWorld world)
+public sealed class DeadLetterSteps(DeadLetterWorld deadLetters, TransportWorld world)
 {
     [Given("a consumer of {word} that throws")]
-    public void GivenAConsumerThatThrows(string contract) => world.SubscribeFailingConsumerOf(contract, []);
+    public void GivenAConsumerThatThrows(string contract) => deadLetters.SubscribeFailingConsumerOf(contract, []);
 
     [Given(@"^a consumer of (\w+) that publishes (\w+) then throws$")]
     public void GivenAConsumerThatPublishesThenThrows(string contract, string publishes) =>
-        world.SubscribeFailingConsumerOf(contract, [publishes]);
+        deadLetters.SubscribeFailingConsumerOf(contract, [publishes]);
 
     [When("a body of {word} that can't be deserialized is published")]
     public Task WhenABodyThatCantBeDeserializedIsPublished(string contract) =>
-        world.PublishUndeserializableAsync(contract);
+        deadLetters.PublishUndeserializableAsync(contract);
 
     [Then("{word} is a dead letter with the consumer's type, queue and exception")]
     public void ThenIsADeadLetter(string contract)
     {
         var deadLetter = world.DeadLetters.ShouldHaveSingleItem();
         deadLetter.ConsumerType.ShouldBe(world.ConsumerTypeOf(contract));
-        deadLetter.Queue.ShouldBe(world.QueueOf(contract));
-        if (world.PublishedUndeserializableBody)
+        deadLetter.Queue.ShouldBe(deadLetters.QueueOf(contract));
+        if (deadLetters.PublishedUndeserializableBody)
         {
             Encoding.UTF8.GetString(deadLetter.Message.ShouldBeOfType<byte[]>())
                 .ShouldContain($"\"{UndeserializableText.Value}\"");
@@ -34,7 +34,7 @@ public sealed class DeadLetterSteps(TransportWorld world)
         else
         {
             deadLetter.Message.ShouldBe(world.PublishedInstances.ShouldHaveSingleItem());
-            deadLetter.Exception.ShouldBeSameAs(world.ConsumerFailure);
+            deadLetter.Exception.ShouldBeSameAs(deadLetters.ConsumerFailure);
         }
     }
 }
