@@ -29,12 +29,13 @@ public sealed class Recorder
 
 public sealed class ScopedDependency;
 
-public sealed class ConsumerOfA(Recorder recorder) : ISubscribeTo<A>
+public sealed class ConsumerOf<T>(Recorder recorder, FollowUps followUps, IServiceProvider services) : ISubscribeTo<T>
+    where T : class
 {
-    public Task Handle(A message, CancellationToken cancellationToken)
+    public async Task Handle(T message, CancellationToken cancellationToken)
     {
-        recorder.Record(new Delivery(typeof(ConsumerOfA), message));
-        return Task.CompletedTask;
+        recorder.Record(new Delivery(typeof(ConsumerOf<T>), message));
+        await followUps.PublishAfterAsync(typeof(T), services, cancellationToken);
     }
 }
 

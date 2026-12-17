@@ -11,7 +11,7 @@ public sealed class RoutingWorld(TransportWorld transport)
     public void SubscribeTwoConsumers(string contract, string? queueName = null)
     {
         RequireA(contract);
-        Subscribe<ConsumerOfA>(b => b.Subscribe<A, ConsumerOfA>(queueName));
+        Subscribe<ConsumerOf<A>>(b => b.Subscribe<A, ConsumerOf<A>>(queueName));
         Subscribe<SecondConsumerOfA>(b => b.Subscribe<A, SecondConsumerOfA>(queueName));
     }
 
@@ -20,8 +20,8 @@ public sealed class RoutingWorld(TransportWorld transport)
     public void SubscribeBroadcastTwice(string contract)
     {
         RequireA(contract);
-        Subscribe<ConsumerOfA>(b => b.SubscribeBroadcast<A, ConsumerOfA>());
-        Subscribe<ConsumerOfA>(b => b.SubscribeBroadcast<A, ConsumerOfA>());
+        Subscribe<ConsumerOf<A>>(b => b.SubscribeBroadcast<A, ConsumerOf<A>>());
+        Subscribe<ConsumerOf<A>>(b => b.SubscribeBroadcast<A, ConsumerOf<A>>());
     }
 
     public void SubscribeThrowingBroadcast(string contract)
