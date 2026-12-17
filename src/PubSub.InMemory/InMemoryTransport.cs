@@ -12,7 +12,8 @@ public sealed class InMemoryTransport : IDisposable
 {
     private readonly IServiceProvider services;
     private readonly IReadOnlyList<InMemorySubscription> subscriptions;
-    private readonly Lock recordGate = new();
+    // Guards the records, the queue, each drain's running flag and the dispose state, which change together.
+    private readonly Lock stateGate = new();
     private readonly List<object> published = [];
     private readonly List<InMemoryDeadLetter> deadLetters = [];
     private readonly Queue<InMemoryEnvelope> queue = new();
@@ -21,7 +22,9 @@ public sealed class InMemoryTransport : IDisposable
 
     // Captured once so a drain still running when the transport is disposed can hand consumers the cancelled token.
     private readonly CancellationToken lifetimeToken;
-    private int activeOuterPublishes;
+    // Outer publishes in flight, plus Dispose while it cancels: whoever brings it to zero after Dispose frees the
+    // gate and the lifetime, so neither is disposed under a user.
+    private int resourceUsers;
     private bool isDisposed;
 
     // Set only inside DrainAsync, so it flows into consumers but never back out to the outer publisher. It also flows
@@ -38,7 +41,7 @@ public sealed class InMemoryTransport : IDisposable
     /// <summary>Every message of contract <typeparamref name="T"/> published so far, in publish order.</summary>
     public IReadOnlyList<T> Published<T>()
     {
-        lock (recordGate)
+        lock (stateGate)
         {
             return [.. published.OfType<T>()];
         }
@@ -49,7 +52,7 @@ public sealed class InMemoryTransport : IDisposable
     {
         get
         {
-            lock (recordGate)
+            lock (stateGate)
             {
                 return [.. deadLetters];
             }
@@ -58,24 +61,27 @@ public sealed class InMemoryTransport : IDisposable
 
     /// <summary>
     /// Cancels the token every consumer received, as a broker connection closing would. A cascade already running
-    /// completes with that token; a later outer publish throws <see cref="ObjectDisposedException"/>.
+    /// completes with that token; a later outer publish, or one still waiting for that cascade, throws
+    /// <see cref="ObjectDisposedException"/>.
     /// </summary>
     public void Dispose()
     {
-        bool isIdle;
-        lock (recordGate)
+        lock (stateGate)
         {
             if (isDisposed)
             {
                 return;
             }
             isDisposed = true;
-            isIdle = activeOuterPublishes == 0;
+            resourceUsers++;
         }
-        lifetime.Cancel();
-        if (isIdle)
+        try
         {
-            DisposeResources();
+            lifetime.Cancel();
+        }
+        finally
+        {
+            ReleaseResources();
         }
     }
 
@@ -93,10 +99,7 @@ public sealed class InMemoryTransport : IDisposable
             await publishGate.WaitAsync(cancellationToken);
             try
             {
-                lock (recordGate)
-                {
-                    queue.Enqueue(envelope);
-                }
+                EnqueueUnlessDisposed(envelope);
                 await DrainAsync();
             }
             finally
@@ -106,7 +109,7 @@ public sealed class InMemoryTransport : IDisposable
         }
         finally
         {
-            EndOuterPublish();
+            ReleaseResources();
         }
     }
 
@@ -124,7 +127,7 @@ public sealed class InMemoryTransport : IDisposable
         {
             return false;
         }
-        lock (recordGate)
+        lock (stateGate)
         {
             if (!drain.IsRunning)
             {
@@ -138,22 +141,31 @@ public sealed class InMemoryTransport : IDisposable
 
     private void BeginOuterPublish(object message)
     {
-        lock (recordGate)
+        lock (stateGate)
         {
             ObjectDisposedException.ThrowIf(isDisposed, this);
-            activeOuterPublishes++;
+            resourceUsers++;
             published.Add(message);
         }
     }
 
-    // The last outer publish to finish after Dispose frees the gate and the lifetime, so neither is disposed under it.
-    private void EndOuterPublish()
+    // An outer publish that waited at the gate while Dispose ran must not start a drain.
+    private void EnqueueUnlessDisposed(InMemoryEnvelope envelope)
+    {
+        lock (stateGate)
+        {
+            ObjectDisposedException.ThrowIf(isDisposed, this);
+            queue.Enqueue(envelope);
+        }
+    }
+
+    private void ReleaseResources()
     {
         bool isLastAfterDispose;
-        lock (recordGate)
+        lock (stateGate)
         {
-            activeOuterPublishes--;
-            isLastAfterDispose = isDisposed && activeOuterPublishes == 0;
+            resourceUsers--;
+            isLastAfterDispose = isDisposed && resourceUsers == 0;
         }
         if (isLastAfterDispose)
         {
@@ -179,9 +191,11 @@ public sealed class InMemoryTransport : IDisposable
         }
     }
 
+    // Also marks the drain finished when the queue is empty, under the same lock, so a publish from a consumer's
+    // background work either joins this drain or sees it finished and starts its own; it never lands in between.
     private bool TryDequeue(Drain drain, [NotNullWhen(true)] out InMemoryEnvelope? envelope)
     {
-        lock (recordGate)
+        lock (stateGate)
         {
             drain.IsRunning = queue.TryDequeue(out envelope);
             return drain.IsRunning;
@@ -214,7 +228,7 @@ public sealed class InMemoryTransport : IDisposable
             return;
         }
 
-        lock (recordGate)
+        lock (stateGate)
         {
             deadLetters.Add(new InMemoryDeadLetter(failure.Message, subscription.ConsumerType, subscription.Queue, failure.Exception));
         }
