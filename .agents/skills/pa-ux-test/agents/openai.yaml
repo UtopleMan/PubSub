@@ -1,0 +1,3 @@
+interface:
+  display_name: "PA UX Test"
+  short_description: "UX tests with screenshots against a stub backend"

@@ -486,3 +486,7 @@ $RECYCLE.BIN/
 
 # Reqnroll generated code-behind
 *.feature.cs
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
