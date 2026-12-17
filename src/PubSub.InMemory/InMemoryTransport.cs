@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace PubSub.InMemory;
 
 /// <summary>
@@ -10,8 +12,12 @@ public sealed class InMemoryTransport : IDisposable
     private readonly IReadOnlyList<InMemorySubscription> subscriptions;
     private readonly Lock recordGate = new();
     private readonly List<object> published = [];
-    private readonly Queue<InMemoryEnvelope> queue = new();
+    private readonly ConcurrentQueue<InMemoryEnvelope> queue = new();
+    private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
+
+    // Set only inside DrainAsync, so it flows into consumers but never back out to the outer publisher.
+    private readonly AsyncLocal<bool> delivering = new();
 
     internal InMemoryTransport(IServiceProvider services, IReadOnlyList<InMemorySubscription> subscriptions)
     {
@@ -43,7 +49,28 @@ public sealed class InMemoryTransport : IDisposable
         {
             published.Add(message);
         }
-        queue.Enqueue(new InMemoryEnvelope(topic.Exchange, topic.RoutingKey, body));
+        var envelope = new InMemoryEnvelope(topic.Exchange, topic.RoutingKey, body);
+        if (delivering.Value)
+        {
+            queue.Enqueue(envelope);
+            return;
+        }
+
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            queue.Enqueue(envelope);
+            await DrainAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task DrainAsync()
+    {
+        delivering.Value = true;
         while (queue.TryDequeue(out var envelope))
         {
             await DeliverAsync(envelope);

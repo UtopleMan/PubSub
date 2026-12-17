@@ -10,6 +10,8 @@ public sealed class TransportWorld : IDisposable
 
     public Recorder Recorder { get; } = new();
 
+    public FollowUps FollowUps { get; } = new();
+
     public List<object> PublishedInstances { get; } = [];
 
     public IReadOnlyList<Delivery> HandledWhenPublishReturned { get; private set; } = [];
@@ -24,12 +26,32 @@ public sealed class TransportWorld : IDisposable
 
     public void SubscribeConsumerOf(string contract) => Register(contract switch
     {
-        "A" => b => b.Subscribe<A, ConsumerOfA>(),
+        "A" => b => b.Subscribe<A, ConsumerOf<A>>(),
+        "B" => b => b.Subscribe<B, ConsumerOf<B>>(),
+        "B1" => b => b.Subscribe<B1, ConsumerOf<B1>>(),
+        "B2" => b => b.Subscribe<B2, ConsumerOf<B2>>(),
+        "C" => b => b.Subscribe<C, ConsumerOf<C>>(),
+        "D" => b => b.Subscribe<D, ConsumerOf<D>>(),
         _ => throw UnknownContract(contract),
     });
 
+    public void SubscribeConsumerOf(string contract, IReadOnlyList<string> publishes)
+    {
+        SubscribeConsumerOf(contract);
+        foreach (var followUp in publishes)
+        {
+            RegisterPublisherOf(followUp);
+        }
+        FollowUps.Add(ContractTypeOf(contract), publishes);
+    }
+
     public void RegisterPublisherOf(string contract) => Register(contract switch
     {
+        "B" => b => b.Publish<B>(),
+        "B1" => b => b.Publish<B1>(),
+        "B2" => b => b.Publish<B2>(),
+        "C" => b => b.Publish<C>(),
+        "D" => b => b.Publish<D>(),
         "X" => b => b.Publish<X>(),
         _ => throw UnknownContract(contract),
     });
@@ -56,11 +78,18 @@ public sealed class TransportWorld : IDisposable
             .Invoke(ResolvePublisher(publisherInterface), [message, CancellationToken.None])!);
     }
 
-    public Type ConsumerTypeOf(string contract) => contract switch
+    public Type ConsumerTypeOf(string contract) =>
+        typeof(ConsumerOf<>).MakeGenericType(ContractTypeOf(contract));
+
+    public Type ContractTypeOf(string contract) => contract switch
     {
-        _ when modeContracts.TryGetValue(contract, out var contractType) =>
-            typeof(RecordingConsumer<>).MakeGenericType(contractType),
-        "A" => typeof(ConsumerOfA),
+        _ when modeContracts.TryGetValue(contract, out var modeContract) => modeContract,
+        "A" => typeof(A),
+        "B" => typeof(B),
+        "B1" => typeof(B1),
+        "B2" => typeof(B2),
+        "C" => typeof(C),
+        "D" => typeof(D),
         _ => throw UnknownContract(contract),
     };
 
@@ -100,6 +129,7 @@ public sealed class TransportWorld : IDisposable
     {
         var services = new ServiceCollection();
         services.AddSingleton(Recorder);
+        services.AddSingleton(FollowUps);
         services.AddScoped<ScopedDependency>();
         services.AddPubSubInMemory(b =>
         {
@@ -114,7 +144,7 @@ public sealed class TransportWorld : IDisposable
 
     private Type SubscribeRecordingConsumerOf<T>() where T : class
     {
-        Register(b => b.Publish<T>().Subscribe<T, RecordingConsumer<T>>());
+        Register(b => b.Publish<T>().Subscribe<T, ConsumerOf<T>>());
         return typeof(T);
     }
 
@@ -122,7 +152,7 @@ public sealed class TransportWorld : IDisposable
     {
         var open = publisherInterface.IndexOf('<');
         var contract = publisherInterface[(open + 1)..^1];
-        var contractType = modeContracts.GetValueOrDefault(contract) ?? throw UnknownContract(contract);
+        var contractType = ContractTypeOf(contract);
         var publisherType = publisherInterface[..open] switch
         {
             "IPublish" => typeof(IPublish<>),
