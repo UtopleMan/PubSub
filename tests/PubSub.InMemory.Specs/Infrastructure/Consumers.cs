@@ -39,6 +39,24 @@ public sealed class ConsumerOf<T>(Recorder recorder, FollowUps followUps, IServi
     }
 }
 
+public sealed class SecondConsumerOfA(Recorder recorder) : ISubscribeTo<A>
+{
+    public Task Handle(A message, CancellationToken cancellationToken)
+    {
+        recorder.Record(new Delivery(typeof(SecondConsumerOfA), message));
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class ThrowingConsumerOfA(Recorder recorder) : ISubscribeTo<A>
+{
+    public Task Handle(A message, CancellationToken cancellationToken)
+    {
+        recorder.Record(new Delivery(typeof(ThrowingConsumerOfA), message));
+        throw new InvalidOperationException($"{nameof(ThrowingConsumerOfA)} fails on purpose.");
+    }
+}
+
 public sealed class ConsumerOfAWithScopedDependency(Recorder recorder, ScopedDependency dependency) : ISubscribeTo<A>
 {
     public Task Handle(A message, CancellationToken cancellationToken)

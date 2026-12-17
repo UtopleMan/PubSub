@@ -73,6 +73,21 @@ public class PubSubTopicResolverTests
         PubSubTopicResolver.ResolveConsumerConcurrency(typeof(ConsumerWithConcurrency)).ShouldBe<ushort>(3);
     }
 
+    [Fact]
+    public void ResolveQueueName_ExplicitQueue_ReturnsItVerbatim()
+    {
+        var topic = new PubSubTopicAttribute("test.routing-key") { Queue = "shared.queue" };
+        PubSubTopicResolver.ResolveQueueName(topic, typeof(ConsumerNoAttr)).ShouldBe("shared.queue");
+    }
+
+    [Fact]
+    public void ResolveQueueName_NoQueue_ReturnsExchangeRoutingKeyAndConsumerFullName()
+    {
+        var topic = PubSubTopicResolver.Resolve<Annotated>();
+        PubSubTopicResolver.ResolveQueueName(topic, typeof(ConsumerNoAttr))
+            .ShouldBe("phoenix.events.test.routing-key.PubSub.Tests.PubSubTopicResolverTests+ConsumerNoAttr");
+    }
+
     [PubSubTopic("test.routing-key")]
     private sealed record Annotated;
 

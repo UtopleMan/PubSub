@@ -31,18 +31,18 @@ internal sealed class InMemoryPubSubBuilder(IServiceCollection services) : IPubS
         string? queueName = null, int? concurrencyOverride = null, int? prefetchOverride = null)
         where T : class
         where TConsumer : class, ISubscribeTo<T> =>
-        AddSubscription<T, TConsumer>();
+        AddSubscription<T, TConsumer>(InMemorySubscription.For<T, TConsumer>(queueName));
 
     public IPubSubBuilder SubscribeBroadcast<T, TConsumer>()
         where T : class
         where TConsumer : class, ISubscribeTo<T> =>
-        AddSubscription<T, TConsumer>();
+        AddSubscription<T, TConsumer>(InMemorySubscription.BroadcastFor<T, TConsumer>());
 
-    private InMemoryPubSubBuilder AddSubscription<T, TConsumer>()
+    private InMemoryPubSubBuilder AddSubscription<T, TConsumer>(InMemorySubscription subscription)
         where T : class
         where TConsumer : class, ISubscribeTo<T>
     {
-        subscriptions.Add(InMemorySubscription.For<T, TConsumer>());
+        subscriptions.Add(subscription);
         services.TryAddScoped<TConsumer>();
         return this;
     }

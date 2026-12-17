@@ -5,14 +5,21 @@ namespace PubSub.InMemory.Specs.Infrastructure;
 public sealed class FollowUps
 {
     private readonly Dictionary<Type, IReadOnlyList<string>> byContract = [];
+    private readonly Dictionary<Type, Exception> failures = [];
 
     public void Add(Type contract, IReadOnlyList<string> contracts) => byContract[contract] = contracts;
+
+    public void FailWith(Type contract, Exception failure) => failures[contract] = failure;
 
     public async Task PublishAfterAsync(Type contract, IServiceProvider services, CancellationToken cancellationToken)
     {
         foreach (var followUp in byContract.GetValueOrDefault(contract, []))
         {
             await PublishAsync(services, followUp, cancellationToken);
+        }
+        if (failures.TryGetValue(contract, out var failure))
+        {
+            throw failure;
         }
     }
 
