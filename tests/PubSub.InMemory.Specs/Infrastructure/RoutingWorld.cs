@@ -33,7 +33,7 @@ public sealed class RoutingWorld(TransportWorld transport)
     public Task PublishUnderAnotherRoutingKeyAsync(string contract)
     {
         RequireA(contract);
-        return transport.PublishAsync(new A("hello", "specs.elsewhere"));
+        return transport.PublishMessageAsync(new A("hello", "specs.elsewhere"));
     }
 
     private void Subscribe<TConsumer>(Action<IPubSubBuilder> registration)

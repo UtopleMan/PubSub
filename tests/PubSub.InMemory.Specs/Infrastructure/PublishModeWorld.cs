@@ -2,45 +2,37 @@ namespace PubSub.InMemory.Specs.Infrastructure;
 
 public sealed class PublishModeWorld(TransportWorld transport)
 {
-    private readonly Dictionary<string, Type> contractsByMode = new()
+    private readonly Dictionary<string, ITestContract> contractsByMode = new()
     {
-        ["ConfirmPerMessage"] = typeof(ConfirmPerMessageA),
-        ["Batched"] = typeof(BatchedA),
-        ["FireAndForget"] = typeof(FireAndForgetA),
-    };
-
-    private readonly Dictionary<string, Type> publisherInterfaces = new()
-    {
-        ["IPublish"] = typeof(IPublish<>),
-        ["IBatchPublish"] = typeof(IBatchPublish<>),
-        ["IFireAndForgetPublish"] = typeof(IFireAndForgetPublish<>),
+        ["ConfirmPerMessage"] = new TestContract<ConfirmPerMessageA>(text => new ConfirmPerMessageA(text)),
+        ["Batched"] = new TestContract<BatchedA>(text => new BatchedA(text)),
+        ["FireAndForget"] = new TestContract<FireAndForgetA>(text => new FireAndForgetA(text)),
     };
 
     public void SubscribeModeContract(string mode, string contract)
     {
-        if (!contractsByMode.TryGetValue(mode, out Type? contractType))
+        if (!contractsByMode.TryGetValue(mode, out ITestContract? testContract))
         {
             throw new ArgumentException($"No publish mode named {mode}.", nameof(mode));
         }
-        transport.MapContract(contract, contractType);
+        transport.MapContract(contract, testContract);
         transport.RegisterPublisherOf(contract);
         transport.SubscribeConsumerOf(contract);
     }
 
-    public object ResolvePublisher(string publisherInterface) => transport.ResolvePublisher(PublisherTypeOf(publisherInterface));
+    public void ResolvePublisher(string publisherInterface)
+    {
+        (string name, string contract) = Parse(publisherInterface);
+        transport.ResolvePublisher(contract, name);
+    }
 
     public Task PublishThroughAsync(string contract, string publisherInterface) =>
-        transport.PublishThroughAsync(
-            TransportWorld.SampleOf(transport.ContractTypeOf(contract), "hello"), PublisherTypeOf(publisherInterface));
+        transport.PublishAsync(contract, publisherInterface: Parse(publisherInterface).Name);
 
-    private Type PublisherTypeOf(string publisherInterface)
+    // "IBatchPublish<A>" is the interface name and the contract it publishes.
+    private static (string Name, string Contract) Parse(string publisherInterface)
     {
         int open = publisherInterface.IndexOf('<');
-        string contract = publisherInterface[(open + 1)..^1];
-        if (!publisherInterfaces.TryGetValue(publisherInterface[..open], out Type? publisherType))
-        {
-            throw new ArgumentException($"No publisher interface named {publisherInterface}.", nameof(publisherInterface));
-        }
-        return publisherType.MakeGenericType(transport.ContractTypeOf(contract));
+        return (publisherInterface[..open], publisherInterface[(open + 1)..^1]);
     }
 }

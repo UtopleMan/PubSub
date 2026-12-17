@@ -28,8 +28,8 @@ public sealed class DeliverySteps(TransportWorld world)
     [When("two messages are published")]
     public async Task WhenTwoMessagesArePublished()
     {
-        await world.PublishAsync(new A("first"));
-        await world.PublishAsync(new A("second"));
+        await world.PublishMessageAsync(new A("first"));
+        await world.PublishMessageAsync(new A("second"));
     }
 
     [Then("the consumer of {word} has handled {word} before PublishAsync returns")]

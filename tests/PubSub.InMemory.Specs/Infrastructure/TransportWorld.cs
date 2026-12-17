@@ -10,15 +10,15 @@ public sealed class TransportWorld : IDisposable
 {
     private readonly List<Action<IPubSubBuilder>> registrations = [];
     private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
-    private readonly Dictionary<string, Type> contracts = new()
+    private readonly Dictionary<string, ITestContract> contracts = new()
     {
-        ["A"] = typeof(A),
-        ["B"] = typeof(B),
-        ["B1"] = typeof(B1),
-        ["B2"] = typeof(B2),
-        ["C"] = typeof(C),
-        ["D"] = typeof(D),
-        ["X"] = typeof(X),
+        ["A"] = new TestContract<A>(text => new A(text)),
+        ["B"] = new TestContract<B>(text => new B(text)),
+        ["B1"] = new TestContract<B1>(text => new B1(text)),
+        ["B2"] = new TestContract<B2>(text => new B2(text)),
+        ["C"] = new TestContract<C>(text => new C(text)),
+        ["D"] = new TestContract<D>(text => new D(text)),
+        ["X"] = new TestContract<X>(_ => new X(typeof(A))),
     };
     private ServiceProvider? provider;
 
@@ -40,58 +40,42 @@ public sealed class TransportWorld : IDisposable
 
     public void Register(Action<IPubSubBuilder> registration) => registrations.Add(registration);
 
-    /// <summary>Lets a scenario's name, such as A, stand for another contract type, such as one per publish mode.</summary>
-    public void MapContract(string contract, Type contractType) => contracts[contract] = contractType;
+    /// <summary>Lets a scenario's name, such as A, stand for another contract, such as one per publish mode.</summary>
+    public void MapContract(string contract, ITestContract testContract) => contracts[contract] = testContract;
 
-    public Type ContractTypeOf(string contract) =>
-        contracts.TryGetValue(contract, out Type? contractType)
-            ? contractType
-            : throw new ArgumentException($"No test contract named {contract}.", nameof(contract));
+    public Type ContractTypeOf(string contract) => ContractNamed(contract).Type;
 
-    public Type ConsumerTypeOf(string contract) =>
-        typeof(ConsumerOf<>).MakeGenericType(ContractTypeOf(contract));
+    public Type ConsumerTypeOf(string contract) => ContractNamed(contract).ConsumerType;
 
-    public void SubscribeConsumerOf(string contract)
+    public void SubscribeConsumerOf(string contract) => Register(ContractNamed(contract).Subscribe);
+
+    public void RegisterPublisherOf(string contract) => Register(ContractNamed(contract).Publish);
+
+    public IReadOnlyList<object> RecordedAsPublished(string contract) => ContractNamed(contract).Published(Transport);
+
+    public void ResolvePublisher(string contract, string publisherInterface) =>
+        ContractNamed(contract).ResolvePublisher(Provider, publisherInterface);
+
+    public Task PublishAsync(string contract, string text = "hello", string publisherInterface = "IPublish")
     {
-        Type contractType = ContractTypeOf(contract);
-        Register(b => typeof(IPubSubBuilder).GetMethod(nameof(IPubSubBuilder.Subscribe))!
-            .MakeGenericMethod(contractType, ConsumerTypeOf(contract))
-            .Invoke(b, [null, null, null]));
+        ITestContract testContract = ContractNamed(contract);
+        object message = testContract.Sample(text);
+        return CaptureAsync(message, () => testContract.PublishAsync(Provider, publisherInterface, message, timeout.Token));
     }
 
-    public void RegisterPublisherOf(string contract)
-    {
-        Type contractType = ContractTypeOf(contract);
-        Register(b => typeof(IPubSubBuilder).GetMethod(nameof(IPubSubBuilder.Publish))!
-            .MakeGenericMethod(contractType)
-            .Invoke(b, []));
-    }
-
-    public IReadOnlyList<object> RecordedAsPublished(string contract) =>
-        [.. Transport.Published<object>().Where(m => m.GetType() == ContractTypeOf(contract))];
-
-    public object ResolvePublisher(Type publisherType) => Provider.GetRequiredService(publisherType);
-
-    public Task PublishAsync(string contract) => PublishAsync(SampleOf(ContractTypeOf(contract), "hello"));
-
-    public Task PublishAsync(object message) =>
-        PublishThroughAsync(message, typeof(IPublish<>).MakeGenericType(message.GetType()));
-
-    public Task PublishThroughAsync(object message, Type publisherType) =>
-        CaptureAsync(message, () => (Task)publisherType
-            .GetMethod("PublishAsync")!
-            .Invoke(ResolvePublisher(publisherType), [message, timeout.Token])!);
-
-    public static object SampleOf(Type contractType, string text) =>
-        contractType == typeof(X) ? new X(typeof(A))
-        : contractType == typeof(A) ? new A(text)
-        : Activator.CreateInstance(contractType, text)!;
+    public Task PublishMessageAsync<T>(T message) where T : class =>
+        CaptureAsync(message, () => Provider.GetRequiredService<IPublish<T>>().PublishAsync(message, timeout.Token));
 
     public void Dispose()
     {
         provider?.Dispose();
         timeout.Dispose();
     }
+
+    private ITestContract ContractNamed(string contract) =>
+        contracts.TryGetValue(contract, out ITestContract? testContract)
+            ? testContract
+            : throw new ArgumentException($"No test contract named {contract}.", nameof(contract));
 
     private async Task CaptureAsync(object message, Func<Task> publish)
     {

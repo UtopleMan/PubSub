@@ -16,7 +16,7 @@ public sealed class DeadLetterWorld(TransportWorld transport, CascadeWorld casca
     public Task PublishUndeserializableAsync(string contract)
     {
         PublishedUndeserializableBody = true;
-        return transport.PublishAsync(TransportWorld.SampleOf(transport.ContractTypeOf(contract), UndeserializableText.Value));
+        return transport.PublishAsync(contract, UndeserializableText.Value);
     }
 
     public string QueueOf(string contract) =>
