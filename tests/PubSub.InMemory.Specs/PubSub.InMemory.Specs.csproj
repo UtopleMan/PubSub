@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PubSub\PubSub.csproj" />
     <ProjectReference Include="..\..\src\PubSub.InMemory\PubSub.InMemory.csproj" />
+    <ProjectReference Include="..\..\src\PubSub.RabbitMQ\PubSub.RabbitMQ.csproj" />
   </ItemGroup>
 
   <ItemGroup>

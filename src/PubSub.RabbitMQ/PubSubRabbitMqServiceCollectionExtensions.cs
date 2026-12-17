@@ -7,6 +7,8 @@ namespace PubSub.RabbitMQ;
 
 public static class PubSubRabbitMqServiceCollectionExtensions
 {
+    private const string TRANSPORT = "RabbitMQ";
+
     public static IServiceCollection AddPubSubRabbitMq(
         this IServiceCollection services,
         PubSubRabbitMqOptions options,
@@ -15,6 +17,7 @@ public static class PubSubRabbitMqServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(configure);
+        ClaimForRabbitMq(services);
 
         services.TryAddSingleton(options);
         services.TryAddSingleton<PubSubConnectionProvider>();
@@ -33,6 +36,21 @@ public static class PubSubRabbitMqServiceCollectionExtensions
         services.AddHostedService<PubSubRabbitMqHostedService>();
 
         return services;
+    }
+
+    private static void ClaimForRabbitMq(IServiceCollection services)
+    {
+        var claimed = services
+            .Where(d => d.ServiceType == typeof(PubSubTransportMarker) && !d.IsKeyedService)
+            .Select(d => d.ImplementationInstance)
+            .OfType<PubSubTransportMarker>()
+            .FirstOrDefault();
+        if (claimed is not null && claimed.Transport != TRANSPORT)
+        {
+            throw new InvalidOperationException(
+                $"The {claimed.Transport} transport is already registered; a service collection takes one transport.");
+        }
+        services.TryAddSingleton(new PubSubTransportMarker(TRANSPORT));
     }
 }
 

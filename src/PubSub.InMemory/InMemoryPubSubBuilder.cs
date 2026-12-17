@@ -12,7 +12,18 @@ internal sealed class InMemoryPubSubBuilder(IServiceCollection services) : IPubS
     public IPubSubBuilder Publish<T>() where T : class
     {
         PubSubTopicResolver.Resolve(typeof(T));
-        services.TryAddSingleton<IPublish<T>, InMemoryPublisher<T>>();
+        switch (PubSubTopicResolver.ResolvePublishMode<T>())
+        {
+            case PublishMode.ConfirmPerMessage:
+                services.TryAddSingleton<IPublish<T>, InMemoryPublisher<T>>();
+                break;
+            case PublishMode.Batched:
+                services.TryAddSingleton<IBatchPublish<T>, InMemoryPublisher<T>>();
+                break;
+            case PublishMode.FireAndForget:
+                services.TryAddSingleton<IFireAndForgetPublish<T>, InMemoryPublisher<T>>();
+                break;
+        }
         return this;
     }
 
