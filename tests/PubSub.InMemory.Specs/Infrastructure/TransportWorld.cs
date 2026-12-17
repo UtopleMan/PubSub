@@ -17,6 +17,10 @@ public sealed class TransportWorld : IDisposable
 
     public Exception? PublishFailure { get; private set; }
 
+    public Exception? ConsumerFailure { get; private set; }
+
+    public bool PublishedUndeserializableBody { get; private set; }
+
     public IReadOnlyList<InMemoryDeadLetter> DeadLetters => Transport.DeadLetters;
 
     private InMemoryTransport Transport => Provider.GetRequiredService<InMemoryTransport>();
@@ -46,6 +50,13 @@ public sealed class TransportWorld : IDisposable
         FollowUps.Add(ContractTypeOf(contract), publishes);
     }
 
+    public void SubscribeFailingConsumerOf(string contract, IReadOnlyList<string> publishes)
+    {
+        SubscribeConsumerOf(contract, publishes);
+        ConsumerFailure = new InvalidOperationException($"The consumer of {contract} failed.");
+        FollowUps.FailWith(ContractTypeOf(contract), ConsumerFailure);
+    }
+
     public void RegisterPublisherOf(string contract) => Register(contract switch
     {
         "B" => b => b.Publish<B>(),
@@ -59,6 +70,12 @@ public sealed class TransportWorld : IDisposable
 
     public Type ConsumerTypeOf(string contract) =>
         typeof(ConsumerOf<>).MakeGenericType(ContractTypeOf(contract));
+
+    public string QueueOf(string contract)
+    {
+        var topic = PubSubTopicResolver.Resolve(ContractTypeOf(contract));
+        return $"{topic.Exchange}.{topic.RoutingKey}.{ConsumerTypeOf(contract).FullName}";
+    }
 
     private static Type ContractTypeOf(string contract) => contract switch
     {
@@ -83,6 +100,16 @@ public sealed class TransportWorld : IDisposable
         "X" => PublishAsync(new X(typeof(A))),
         _ => throw UnknownContract(contract),
     };
+
+    public Task PublishUndeserializableAsync(string contract)
+    {
+        PublishedUndeserializableBody = true;
+        return contract switch
+        {
+            "A" => PublishAsync(new A(UndeserializableText.Value)),
+            _ => throw UnknownContract(contract),
+        };
+    }
 
     public async Task PublishAsync<T>(T message) where T : class
     {

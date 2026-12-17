@@ -14,6 +14,7 @@ public sealed class InMemoryTransport
     private readonly IReadOnlyList<InMemorySubscription> subscriptions;
     private readonly Lock recordGate = new();
     private readonly List<object> published = [];
+    private readonly List<InMemoryDeadLetter> deadLetters = [];
     private readonly ConcurrentQueue<InMemoryEnvelope> queue = new();
     private readonly SemaphoreSlim gate = new(1, 1);
 
@@ -36,7 +37,16 @@ public sealed class InMemoryTransport
     }
 
     /// <summary>Every failed <c>Subscribe</c> delivery so far. A failed broadcast delivery is dropped, not dead-lettered.</summary>
-    public IReadOnlyList<InMemoryDeadLetter> DeadLetters => [];
+    public IReadOnlyList<InMemoryDeadLetter> DeadLetters
+    {
+        get
+        {
+            lock (recordGate)
+            {
+                return [.. deadLetters];
+            }
+        }
+    }
 
     internal async Task PublishAsync<T>(T message, CancellationToken cancellationToken) where T : class
     {
@@ -88,21 +98,22 @@ public sealed class InMemoryTransport
 
     private async Task DeliverAsync(InMemorySubscription subscription, byte[] body)
     {
-        if (!subscription.IsBroadcast)
+        if (await subscription.Deliver(services, body, CancellationToken.None) is not { } failure)
         {
-            await subscription.Deliver(services, body, CancellationToken.None);
             return;
         }
 
-        try
+        if (subscription.IsBroadcast)
         {
-            await subscription.Deliver(services, body, CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            services.GetService<ILogger<InMemoryTransport>>()?.LogError(exception,
+            services.GetService<ILogger<InMemoryTransport>>()?.LogError(failure.Exception,
                 "Broadcast consumer {Consumer} failed on queue {Queue}; the message is dropped, not dead-lettered.",
                 subscription.ConsumerType.FullName, subscription.Queue);
+            return;
+        }
+
+        lock (recordGate)
+        {
+            deadLetters.Add(new InMemoryDeadLetter(failure.Message, subscription.ConsumerType, subscription.Queue, failure.Exception));
         }
     }
 }

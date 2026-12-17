@@ -1,7 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace PubSub.InMemory.Specs.Infrastructure;
 
 [PubSubTopic("specs.a")]
-public sealed record A(string Text, string? RoutingKey = null) : IRoutingKeyProvider
+public sealed record A([property: JsonConverter(typeof(UndeserializableText))] string Text, string? RoutingKey = null)
+    : IRoutingKeyProvider
 {
     public string GetRoutingKey() => RoutingKey ?? PubSubTopicResolver.Resolve<A>().RoutingKey;
 }

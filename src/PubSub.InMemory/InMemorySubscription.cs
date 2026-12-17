@@ -8,7 +8,7 @@ internal sealed record InMemorySubscription(
     string Queue,
     Type ConsumerType,
     bool IsBroadcast,
-    Func<IServiceProvider, byte[], CancellationToken, Task> Deliver)
+    Func<IServiceProvider, byte[], CancellationToken, Task<(object Message, Exception Exception)?>> Deliver)
 {
     public static InMemorySubscription For<T, TConsumer>(string? queueName)
         where T : class
@@ -30,14 +30,32 @@ internal sealed record InMemorySubscription(
         return new InMemorySubscription(topic.Exchange, topic.RoutingKey, queue, typeof(TConsumer), true, DeliverAsync<T, TConsumer>);
     }
 
-    private static async Task DeliverAsync<T, TConsumer>(IServiceProvider services, byte[] body, CancellationToken cancellationToken)
+    private static async Task<(object Message, Exception Exception)?> DeliverAsync<T, TConsumer>(
+        IServiceProvider services, byte[] body, CancellationToken cancellationToken)
         where T : class
         where TConsumer : class, ISubscribeTo<T>
     {
         var dispatcher = PubSubDispatcherRegistry.GetOrFallback<T>();
-        var message = dispatcher.Deserialize(body);
-        await using var scope = services.CreateAsyncScope();
-        var consumer = scope.ServiceProvider.GetRequiredService<TConsumer>();
-        await dispatcher.InvokeAsync(consumer, message, cancellationToken);
+        T message;
+        try
+        {
+            message = dispatcher.Deserialize(body);
+        }
+        catch (Exception exception)
+        {
+            return (body, exception);
+        }
+
+        try
+        {
+            await using var scope = services.CreateAsyncScope();
+            var consumer = scope.ServiceProvider.GetRequiredService<TConsumer>();
+            await dispatcher.InvokeAsync(consumer, message, cancellationToken);
+            return null;
+        }
+        catch (Exception exception)
+        {
+            return (message, exception);
+        }
     }
 }
