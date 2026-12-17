@@ -43,8 +43,8 @@ internal sealed class PubSubRabbitMqHostedService(
 
         foreach (var c in registrations.Consumers.Where(c => !c.IsBroadcast))
         {
-            var queue = PubSubTopicResolver.ResolveQueueName(c.Topic, c.ConsumerType);
-            var errorQueue = $"{queue}.error";
+            string queue = PubSubTopicResolver.ResolveQueueName(c.Topic, c.ConsumerType);
+            string errorQueue = $"{queue}.error";
             await channel.QueueDeclareAsync(
                 queue: queue, durable: true, exclusive: false, autoDelete: false,
                 arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
