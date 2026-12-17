@@ -36,9 +36,8 @@ public sealed class DeliverySteps(TransportWorld world)
     public void ThenTheConsumerHasHandledBeforePublishAsyncReturns(string consumerContract, string contract)
     {
         world.PublishFailure.ShouldBeNull();
-        var published = world.PublishedInstances.ShouldHaveSingleItem();
         world.HandledWhenPublishReturned.ShouldContain(d =>
-            d.ConsumerType == world.ConsumerTypeOf(consumerContract) && d.Message.Equals(published));
+            d.ConsumerType == world.ConsumerTypeOf(consumerContract) && d.Message.GetType().Name == contract);
     }
 
     [Then("{word} is recorded as published")]
