@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace PubSub.RabbitMQ;
 
-public sealed class PubSubRabbitMqBuilder
+public sealed class PubSubRabbitMqBuilder : IPubSubBuilder
 {
     private readonly IServiceCollection _services;
     private readonly List<PubSubPublisherRegistration> _publishers = new();
@@ -88,6 +88,14 @@ public sealed class PubSubRabbitMqBuilder
             PubSubTopicResolver.ResolveConsumerPrefetch(typeof(TConsumer)),
             PubSubTopicResolver.ResolveConsumerConcurrency(typeof(TConsumer)),
             IsBroadcast: true));
+
+    IPubSubBuilder IPubSubBuilder.Publish<T>() => Publish<T>();
+
+    IPubSubBuilder IPubSubBuilder.Subscribe<T, TConsumer>(
+        string? queueName, int? concurrencyOverride, int? prefetchOverride) =>
+        Subscribe<T, TConsumer>(queueName, concurrencyOverride, prefetchOverride);
+
+    IPubSubBuilder IPubSubBuilder.SubscribeBroadcast<T, TConsumer>() => SubscribeBroadcast<T, TConsumer>();
 
     private PubSubRabbitMqBuilder AddConsumer<T, TConsumer>(PubSubConsumerRegistration registration)
         where T : class

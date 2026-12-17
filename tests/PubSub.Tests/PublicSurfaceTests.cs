@@ -30,6 +30,7 @@ public class PublicSurfaceTests
             "PubSub.PubSubDispatcherRegistry",
             "PubSub.ReflectionPubSubDispatcher`1",
             "PubSub.IRoutingKeyProvider",
+            "PubSub.IPubSubBuilder",
             "PubSub.Admin.IPubSubAdmin",
             "PubSub.Admin.MessagingInstallation",
             "PubSub.Admin.QueueHealth",
