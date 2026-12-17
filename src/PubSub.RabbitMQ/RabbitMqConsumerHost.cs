@@ -50,7 +50,7 @@ internal sealed class RabbitMqConsumerHost<T, TConsumer> : IHostedService, IInFl
         _concurrency = registration.Concurrency < 1 ? (ushort)1 : registration.Concurrency;
         isBroadcast = registration.IsBroadcast;
         _logger = logger;
-        _queueName = PubSubQueueNaming.ResolveQueueName(registration.Topic, typeof(TConsumer));
+        _queueName = PubSubTopicResolver.ResolveQueueName(registration.Topic, typeof(TConsumer));
         _errorQueueName = $"{_queueName}.error";
         _queueTag = new KeyValuePair<string, object?>("queue", _queueName);
         PubSubDiagnostics.RegisterTracker(this);

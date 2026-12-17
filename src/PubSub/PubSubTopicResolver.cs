@@ -51,6 +51,19 @@ public static class PubSubTopicResolver
         return attr is null ? defaultCount : checked((ushort)attr.Count);
     }
 
+    /// <summary>
+    /// The queue a <see cref="ISubscribeTo{T}"/> registration binds to. An explicit <see cref="PubSubTopicAttribute.Queue"/>
+    /// is honoured verbatim, so consumers given the same queue name compete. Otherwise each (topic, consumer type) gets
+    /// its own queue, <c>{Exchange}.{RoutingKey}.{Consumer FullName}</c>: different consumers each get a copy, while
+    /// replicas of one consumer compete. Every transport must derive the same name.
+    /// </summary>
+    public static string ResolveQueueName(PubSubTopicAttribute topic, Type consumerType)
+    {
+        ArgumentNullException.ThrowIfNull(topic);
+        ArgumentNullException.ThrowIfNull(consumerType);
+        return topic.Queue ?? $"{topic.Exchange}.{topic.RoutingKey}.{consumerType.FullName ?? consumerType.Name}";
+    }
+
     /// <summary>The single <see cref="PublishMode"/> selected by the contract's attributes (defaults to <see cref="PublishMode.ConfirmPerMessage"/>); throws if more than one is present.</summary>
     public static PublishMode ResolvePublishMode<T>() => ResolvePublishMode(typeof(T));
 

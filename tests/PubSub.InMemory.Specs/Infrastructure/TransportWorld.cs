@@ -15,6 +15,8 @@ public sealed class TransportWorld : IDisposable
 
     public Exception? PublishFailure { get; private set; }
 
+    public IReadOnlyList<InMemoryDeadLetter> DeadLetters => Transport.DeadLetters;
+
     private InMemoryTransport Transport => Provider.GetRequiredService<InMemoryTransport>();
 
     private ServiceProvider Provider => provider ??= Build();

@@ -5,15 +5,29 @@ namespace PubSub.InMemory;
 internal sealed record InMemorySubscription(
     string Exchange,
     string RoutingKey,
+    string Queue,
     Type ConsumerType,
+    bool IsBroadcast,
     Func<IServiceProvider, byte[], CancellationToken, Task> Deliver)
 {
-    public static InMemorySubscription For<T, TConsumer>()
+    public static InMemorySubscription For<T, TConsumer>(string? queueName)
         where T : class
         where TConsumer : class, ISubscribeTo<T>
     {
         var topic = PubSubTopicResolver.Resolve(typeof(T));
-        return new InMemorySubscription(topic.Exchange, topic.RoutingKey, typeof(TConsumer), DeliverAsync<T, TConsumer>);
+        var queue = queueName ?? PubSubTopicResolver.ResolveQueueName(topic, typeof(TConsumer));
+        return new InMemorySubscription(topic.Exchange, topic.RoutingKey, queue, typeof(TConsumer), false, DeliverAsync<T, TConsumer>);
+    }
+
+    public static InMemorySubscription BroadcastFor<T, TConsumer>()
+        where T : class
+        where TConsumer : class, ISubscribeTo<T>
+    {
+        var topic = PubSubTopicResolver.Resolve(typeof(T));
+
+        // Mirrors the broker-named, exclusive queue RabbitMQ declares per broadcast subscription.
+        var queue = $"amq.gen-{Guid.NewGuid():N}";
+        return new InMemorySubscription(topic.Exchange, topic.RoutingKey, queue, typeof(TConsumer), true, DeliverAsync<T, TConsumer>);
     }
 
     private static async Task DeliverAsync<T, TConsumer>(IServiceProvider services, byte[] body, CancellationToken cancellationToken)

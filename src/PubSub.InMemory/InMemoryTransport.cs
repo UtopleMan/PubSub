@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
 namespace PubSub.InMemory;
 
 /// <summary>
@@ -27,6 +30,9 @@ public sealed class InMemoryTransport
         }
     }
 
+    /// <summary>Every failed <c>Subscribe</c> delivery so far. A failed broadcast delivery is dropped, not dead-lettered.</summary>
+    public IReadOnlyList<InMemoryDeadLetter> DeadLetters => [];
+
     internal async Task PublishAsync<T>(T message, CancellationToken cancellationToken) where T : class
     {
         var topic = PubSubTopicResolver.Resolve(typeof(T));
@@ -35,7 +41,8 @@ public sealed class InMemoryTransport
         {
             published.Add(message);
         }
-        queue.Enqueue(new InMemoryEnvelope(topic.Exchange, topic.RoutingKey, body));
+        var routingKey = message is IRoutingKeyProvider provider ? provider.GetRoutingKey() : topic.RoutingKey;
+        queue.Enqueue(new InMemoryEnvelope(topic.Exchange, routingKey, body));
         while (queue.TryDequeue(out var envelope))
         {
             await DeliverAsync(envelope);
@@ -44,12 +51,32 @@ public sealed class InMemoryTransport
 
     private async Task DeliverAsync(InMemoryEnvelope envelope)
     {
-        foreach (var subscription in subscriptions)
+        var firstSubscriptionPerQueue = subscriptions
+            .Where(s => s.Exchange == envelope.Exchange && s.RoutingKey == envelope.RoutingKey)
+            .DistinctBy(s => s.Queue);
+        foreach (var subscription in firstSubscriptionPerQueue)
         {
-            if (subscription.Exchange == envelope.Exchange && subscription.RoutingKey == envelope.RoutingKey)
-            {
-                await subscription.Deliver(services, envelope.Body, CancellationToken.None);
-            }
+            await DeliverAsync(subscription, envelope.Body);
+        }
+    }
+
+    private async Task DeliverAsync(InMemorySubscription subscription, byte[] body)
+    {
+        if (!subscription.IsBroadcast)
+        {
+            await subscription.Deliver(services, body, CancellationToken.None);
+            return;
+        }
+
+        try
+        {
+            await subscription.Deliver(services, body, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            services.GetService<ILogger<InMemoryTransport>>()?.LogError(exception,
+                "Broadcast consumer {Consumer} failed on queue {Queue}; the message is dropped, not dead-lettered.",
+                subscription.ConsumerType.FullName, subscription.Queue);
         }
     }
 }
