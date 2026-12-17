@@ -15,6 +15,7 @@
     <ProjectReference Include="..\..\src\PubSub.SourceGenerators\PubSub.SourceGenerators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\PubSub.TransportContracts\PubSub.TransportContracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>

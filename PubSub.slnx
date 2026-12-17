@@ -17,6 +17,7 @@
     <Project Path="tests/PubSub.Tests/PubSub.Tests.csproj" />
     <Project Path="tests/PubSub.Pulse.Tests/PubSub.Pulse.Tests.csproj" />
     <Project Path="tests/PubSub.RabbitMQ.IntegrationTests/PubSub.RabbitMQ.IntegrationTests.csproj" />
+    <Project Path="tests/PubSub.TransportContracts/PubSub.TransportContracts.csproj" />
   </Folder>
   <Folder Name="/bench/">
     <Project Path="bench/PubSub.RabbitMQ.Bench/PubSub.RabbitMQ.Bench.csproj" />
