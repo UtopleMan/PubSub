@@ -1,4 +1,4 @@
-Feature: Routing, fan-out, competing consumers and broadcast
+Feature: Routing, a copy per consumer, competing consumers and broadcast
 
   Rule: Messages route by exchange and routing key
 

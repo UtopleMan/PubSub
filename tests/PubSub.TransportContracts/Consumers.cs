@@ -48,11 +48,11 @@ public abstract class RecordingConsumer<T>(ContractRecorder recorder, ScopeProbe
 public sealed class DeliveryConsumer(ContractRecorder recorder, ScopeProbe scope)
     : RecordingConsumer<DeliveryContract>(recorder, scope);
 
-public sealed class FirstFanOutConsumer(ContractRecorder recorder, ScopeProbe scope)
-    : RecordingConsumer<FanOutContract>(recorder, scope);
+public sealed class FirstCopyConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<CopyPerConsumerContract>(recorder, scope);
 
-public sealed class SecondFanOutConsumer(ContractRecorder recorder, ScopeProbe scope)
-    : RecordingConsumer<FanOutContract>(recorder, scope);
+public sealed class SecondCopyConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<CopyPerConsumerContract>(recorder, scope);
 
 public sealed class FirstCompetingConsumer(ContractRecorder recorder, ScopeProbe scope)
     : RecordingConsumer<CompetingContract>(recorder, scope);

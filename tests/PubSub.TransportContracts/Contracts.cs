@@ -5,8 +5,8 @@ namespace PubSub.TransportContracts;
 [PubSubTopic("contracts.delivery", Exchange = TransportContractTests.EXCHANGE)]
 public sealed record DeliveryContract(string Text);
 
-[PubSubTopic("contracts.fan-out", Exchange = TransportContractTests.EXCHANGE)]
-public sealed record FanOutContract(string Text);
+[PubSubTopic("contracts.copy-per-consumer", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record CopyPerConsumerContract(string Text);
 
 [PubSubTopic("contracts.competing", Exchange = TransportContractTests.EXCHANGE)]
 public sealed record CompetingContract(string Text);

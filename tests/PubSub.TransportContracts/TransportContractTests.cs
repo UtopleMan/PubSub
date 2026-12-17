@@ -44,15 +44,15 @@ public abstract class TransportContractTests : IDisposable
     public async Task Two_consumers_of_a_contract_each_receive_it_once()
     {
         var services = await StartAsync(b => b
-            .Publish<FanOutContract>()
-            .Subscribe<FanOutContract, FirstFanOutConsumer>()
-            .Subscribe<FanOutContract, SecondFanOutConsumer>(), Cancellation);
+            .Publish<CopyPerConsumerContract>()
+            .Subscribe<CopyPerConsumerContract, FirstCopyConsumer>()
+            .Subscribe<CopyPerConsumerContract, SecondCopyConsumer>(), Cancellation);
 
-        await services.GetRequiredService<IPublish<FanOutContract>>().PublishAsync(new FanOutContract("hello"), Cancellation);
+        await services.GetRequiredService<IPublish<CopyPerConsumerContract>>().PublishAsync(new CopyPerConsumerContract("hello"), Cancellation);
         await SettleAsync(Cancellation);
 
-        Recorder(services).MessagesHandledBy<FirstFanOutConsumer>().ShouldBe([new FanOutContract("hello")]);
-        Recorder(services).MessagesHandledBy<SecondFanOutConsumer>().ShouldBe([new FanOutContract("hello")]);
+        Recorder(services).MessagesHandledBy<FirstCopyConsumer>().ShouldBe([new CopyPerConsumerContract("hello")]);
+        Recorder(services).MessagesHandledBy<SecondCopyConsumer>().ShouldBe([new CopyPerConsumerContract("hello")]);
     }
 
     [Fact]
