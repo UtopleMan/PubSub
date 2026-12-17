@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -15,7 +15,7 @@ public sealed class InMemoryTransport : IDisposable
     private readonly Lock recordGate = new();
     private readonly List<object> published = [];
     private readonly List<InMemoryDeadLetter> deadLetters = [];
-    private readonly ConcurrentQueue<InMemoryEnvelope> queue = new();
+    private readonly Queue<InMemoryEnvelope> queue = new();
     private readonly SemaphoreSlim publishGate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
 
@@ -24,8 +24,9 @@ public sealed class InMemoryTransport : IDisposable
     private int activeOuterPublishes;
     private bool isDisposed;
 
-    // Set only inside DrainAsync, so it flows into consumers but never back out to the outer publisher.
-    private readonly AsyncLocal<bool> isDelivering = new();
+    // Set only inside DrainAsync, so it flows into consumers but never back out to the outer publisher. It also flows
+    // into background work a consumer starts, which is why a publish checks that the drain is still running.
+    private readonly AsyncLocal<Drain?> currentDrain = new();
 
     internal InMemoryTransport(IServiceProvider services, IReadOnlyList<InMemorySubscription> subscriptions)
     {
@@ -80,20 +81,22 @@ public sealed class InMemoryTransport : IDisposable
 
     internal async Task PublishAsync<T>(T message, CancellationToken cancellationToken) where T : class
     {
-        if (isDelivering.Value)
+        InMemoryEnvelope envelope = EnvelopeFor(message);
+        if (TryEnqueueIntoRunningDrain(message, envelope))
         {
-            queue.Enqueue(Record(message));
             return;
         }
 
-        BeginOuterPublish();
+        BeginOuterPublish(message);
         try
         {
-            InMemoryEnvelope envelope = Record(message);
             await publishGate.WaitAsync(cancellationToken);
             try
             {
-                queue.Enqueue(envelope);
+                lock (recordGate)
+                {
+                    queue.Enqueue(envelope);
+                }
                 await DrainAsync();
             }
             finally
@@ -107,24 +110,39 @@ public sealed class InMemoryTransport : IDisposable
         }
     }
 
-    private InMemoryEnvelope Record<T>(T message) where T : class
+    private static InMemoryEnvelope EnvelopeFor<T>(T message) where T : class
     {
         var topic = PubSubTopicResolver.Resolve(typeof(T));
         byte[] body = PubSubDispatcherRegistry.GetOrFallback<T>().Serialize(message);
-        lock (recordGate)
-        {
-            published.Add(message);
-        }
         string routingKey = message is IRoutingKeyProvider provider ? provider.GetRoutingKey() : topic.RoutingKey;
         return new InMemoryEnvelope(topic.Exchange, routingKey, body);
     }
 
-    private void BeginOuterPublish()
+    private bool TryEnqueueIntoRunningDrain(object message, InMemoryEnvelope envelope)
+    {
+        if (currentDrain.Value is not { } drain)
+        {
+            return false;
+        }
+        lock (recordGate)
+        {
+            if (!drain.IsRunning)
+            {
+                return false;
+            }
+            published.Add(message);
+            queue.Enqueue(envelope);
+            return true;
+        }
+    }
+
+    private void BeginOuterPublish(object message)
     {
         lock (recordGate)
         {
             ObjectDisposedException.ThrowIf(isDisposed, this);
             activeOuterPublishes++;
+            published.Add(message);
         }
     }
 
@@ -153,19 +171,29 @@ public sealed class InMemoryTransport : IDisposable
     // the rest of the queue, and consumers get the transport's lifetime token instead.
     private async Task DrainAsync()
     {
-        isDelivering.Value = true;
-        while (queue.TryDequeue(out InMemoryEnvelope? envelope))
+        var drain = new Drain();
+        currentDrain.Value = drain;
+        while (TryDequeue(drain, out InMemoryEnvelope? envelope))
         {
             await DeliverAsync(envelope);
         }
     }
 
+    private bool TryDequeue(Drain drain, [NotNullWhen(true)] out InMemoryEnvelope? envelope)
+    {
+        lock (recordGate)
+        {
+            drain.IsRunning = queue.TryDequeue(out envelope);
+            return drain.IsRunning;
+        }
+    }
+
     private async Task DeliverAsync(InMemoryEnvelope envelope)
     {
-        IEnumerable<InMemorySubscription> firstSubscriptionPerQueue = subscriptions
+        var firstSubscriptionPerQueue = subscriptions
             .Where(s => s.Exchange == envelope.Exchange && s.RoutingKey == envelope.RoutingKey)
             .DistinctBy(s => s.Queue);
-        foreach (InMemorySubscription subscription in firstSubscriptionPerQueue)
+        foreach (var subscription in firstSubscriptionPerQueue)
         {
             await DeliverAsync(subscription, envelope.Body);
         }
@@ -190,5 +218,10 @@ public sealed class InMemoryTransport : IDisposable
         {
             deadLetters.Add(new InMemoryDeadLetter(failure.Message, subscription.ConsumerType, subscription.Queue, failure.Exception));
         }
+    }
+
+    private sealed class Drain
+    {
+        public bool IsRunning { get; set; } = true;
     }
 }
