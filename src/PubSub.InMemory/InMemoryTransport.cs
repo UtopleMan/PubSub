@@ -205,7 +205,7 @@ public sealed class InMemoryTransport : IDisposable
     private async Task DeliverAsync(InMemoryEnvelope envelope)
     {
         var firstSubscriptionPerQueue = subscriptions
-            .Where(s => s.Exchange == envelope.Exchange && s.RoutingKey == envelope.RoutingKey)
+            .Where(s => s.Matches(envelope))
             .DistinctBy(s => s.Queue);
         foreach (var subscription in firstSubscriptionPerQueue)
         {

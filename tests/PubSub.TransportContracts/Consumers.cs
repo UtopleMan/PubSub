@@ -91,3 +91,30 @@ public sealed class FailingBroadcastConsumer(ContractRecorder recorder, ScopePro
         throw new InvalidOperationException($"The broadcast consumer of {message.Text} failed.");
     }
 }
+
+public sealed class StarConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<StarContract>(recorder, scope);
+
+public sealed class HashConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<HashContract>(recorder, scope);
+
+public sealed class InnerHashConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<InnerHashContract>(recorder, scope);
+
+public sealed class LiteralWildcardConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<LiteralWildcardContract>(recorder, scope);
+
+public sealed class ExactBindingConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<ExactBindingContract>(recorder, scope);
+
+public sealed class StarBindingConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<StarBindingContract>(recorder, scope);
+
+public sealed class HashBindingConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<HashBindingContract>(recorder, scope);
+
+public sealed class EmptyKeyConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<EmptyKeyContract>(recorder, scope);
+
+public sealed class OneWordConsumer(ContractRecorder recorder, ScopeProbe scope)
+    : RecordingConsumer<OneWordContract>(recorder, scope);

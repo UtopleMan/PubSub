@@ -13,6 +13,10 @@ internal sealed record InMemorySubscription(
     bool IsBroadcast,
     Func<IServiceProvider, byte[], CancellationToken, Task<DeliveryFailure?>> Deliver)
 {
+    private readonly TopicBinding binding = new(RoutingKey);
+
+    public bool Matches(InMemoryEnvelope envelope) => Exchange == envelope.Exchange && binding.Matches(envelope.RoutingKey);
+
     public static InMemorySubscription For<T, TConsumer>(string? queueName)
         where T : class
         where TConsumer : class, ISubscribeTo<T>

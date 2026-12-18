@@ -28,3 +28,53 @@ public sealed record BroadcastDropContract(string Text);
 
 [PubSubTopic("contracts.scope", Exchange = TransportContractTests.EXCHANGE)]
 public sealed record ScopeContract(string Text);
+
+[PubSubTopic("contracts.star.*", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record StarContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+[PubSubTopic("contracts.hash.#", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record HashContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+[PubSubTopic("contracts.inner.#.end", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record InnerHashContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+[PubSubTopic("contracts.literal.a*", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record LiteralWildcardContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+// The three share a shape, so one published body deserializes as any of them, as a message does for every queue a
+// topic exchange routes it to.
+
+[PubSubTopic("contracts.bindings.exact", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record ExactBindingContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+[PubSubTopic("contracts.bindings.*", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record StarBindingContract(string Text, string RoutingKey);
+
+[PubSubTopic("contracts.bindings.#", Exchange = TransportContractTests.EXCHANGE)]
+public sealed record HashBindingContract(string Text, string RoutingKey);
+
+// Bare "#" and "*" bindings would catch every other case's messages, so these get an exchange of their own.
+
+[PubSubTopic("#", Exchange = TransportContractTests.EMPTY_KEY_EXCHANGE)]
+public sealed record EmptyKeyContract(string Text, string RoutingKey) : IRoutingKeyProvider
+{
+    public string GetRoutingKey() => RoutingKey;
+}
+
+[PubSubTopic("*", Exchange = TransportContractTests.EMPTY_KEY_EXCHANGE)]
+public sealed record OneWordContract(string Text, string RoutingKey);

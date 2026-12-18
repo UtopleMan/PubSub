@@ -14,6 +14,7 @@ public sealed record TransportDeadLetter(string Queue, string ConsumerType, stri
 public abstract class TransportContractTests : IDisposable
 {
     public const string EXCHANGE = "pubsub.contracts";
+    public const string EMPTY_KEY_EXCHANGE = "pubsub.contracts.empty-key";
 
     private const string COMPETING_QUEUE = "pubsub.contracts.competing";
 
@@ -98,6 +99,126 @@ public abstract class TransportContractTests : IDisposable
     }
 
     [Fact]
+    public async Task A_star_in_a_binding_matches_exactly_one_word_which_may_be_empty()
+    {
+        var services = await StartAsync(b => b.Publish<StarContract>().Subscribe<StarContract, StarConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<StarContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new StarContract(text, key),
+            "contracts.star.one", "contracts.star", "contracts.star.one.two", "contracts.star.", "contracts.stars.one", "other.contracts.star.one");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<StarConsumer>().ShouldBe(
+        [
+            new StarContract("contracts.star.one", "contracts.star.one"),
+            new StarContract("contracts.star.", "contracts.star."),
+        ]);
+    }
+
+    [Fact]
+    public async Task A_trailing_hash_in_a_binding_matches_zero_or_more_words()
+    {
+        var services = await StartAsync(b => b.Publish<HashContract>().Subscribe<HashContract, HashConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<HashContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new HashContract(text, key),
+            "contracts.hash", "contracts.hash.one", "contracts.hash.one.two", "contracts.hashed.one", "other.contracts.hash");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<HashConsumer>().ShouldBe(
+        [
+            new HashContract("contracts.hash", "contracts.hash"),
+            new HashContract("contracts.hash.one", "contracts.hash.one"),
+            new HashContract("contracts.hash.one.two", "contracts.hash.one.two"),
+        ]);
+    }
+
+    [Fact]
+    public async Task A_hash_between_words_in_a_binding_matches_zero_or_more_words_there()
+    {
+        var services = await StartAsync(b => b.Publish<InnerHashContract>().Subscribe<InnerHashContract, InnerHashConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<InnerHashContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new InnerHashContract(text, key),
+            "contracts.inner.end", "contracts.inner.one.end", "contracts.inner.one.end.end", "contracts.inner.one", "contracts.inner.end.one");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<InnerHashConsumer>().ShouldBe(
+        [
+            new InnerHashContract("contracts.inner.end", "contracts.inner.end"),
+            new InnerHashContract("contracts.inner.one.end", "contracts.inner.one.end"),
+            new InnerHashContract("contracts.inner.one.end.end", "contracts.inner.one.end.end"),
+        ]);
+    }
+
+    [Fact]
+    public async Task A_wildcard_inside_a_word_of_a_binding_is_literal()
+    {
+        var services = await StartAsync(b => b.Publish<LiteralWildcardContract>().Subscribe<LiteralWildcardContract, LiteralWildcardConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<LiteralWildcardContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new LiteralWildcardContract(text, key),
+            "contracts.literal.ab", "contracts.literal.a*");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<LiteralWildcardConsumer>().ShouldBe(
+        [
+            new LiteralWildcardContract("contracts.literal.a*", "contracts.literal.a*"),
+        ]);
+    }
+
+    [Fact]
+    public async Task Every_consumer_whose_binding_matches_the_routing_key_receives_a_copy()
+    {
+        var services = await StartAsync(b => b
+            .Publish<ExactBindingContract>()
+            .Subscribe<ExactBindingContract, ExactBindingConsumer>()
+            .Subscribe<StarBindingContract, StarBindingConsumer>()
+            .Subscribe<HashBindingContract, HashBindingConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<ExactBindingContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new ExactBindingContract(text, key),
+            "contracts.bindings.exact", "contracts.bindings.other", "contracts.bindings.one.two");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<ExactBindingConsumer>().ShouldBe(
+        [
+            new ExactBindingContract("contracts.bindings.exact", "contracts.bindings.exact"),
+        ]);
+        Recorder(services).MessagesHandledBy<StarBindingConsumer>().ShouldBe(
+        [
+            new StarBindingContract("contracts.bindings.exact", "contracts.bindings.exact"),
+            new StarBindingContract("contracts.bindings.other", "contracts.bindings.other"),
+        ]);
+        Recorder(services).MessagesHandledBy<HashBindingConsumer>().ShouldBe(
+        [
+            new HashBindingContract("contracts.bindings.exact", "contracts.bindings.exact"),
+            new HashBindingContract("contracts.bindings.other", "contracts.bindings.other"),
+            new HashBindingContract("contracts.bindings.one.two", "contracts.bindings.one.two"),
+        ]);
+    }
+
+    [Fact]
+    public async Task An_empty_routing_key_has_no_words_so_a_hash_matches_it_and_a_star_does_not()
+    {
+        var services = await StartAsync(b => b
+            .Publish<EmptyKeyContract>()
+            .Subscribe<EmptyKeyContract, EmptyKeyConsumer>()
+            .Subscribe<OneWordContract, OneWordConsumer>(), Cancellation);
+        var publisher = services.GetRequiredService<IPublish<EmptyKeyContract>>();
+
+        await PublishEachAsync(publisher, (text, key) => new EmptyKeyContract(text, key), "", "one");
+        await SettleAsync(Cancellation);
+
+        Recorder(services).MessagesHandledBy<EmptyKeyConsumer>().ShouldBe(
+        [
+            new EmptyKeyContract("", ""),
+            new EmptyKeyContract("one", "one"),
+        ]);
+        Recorder(services).MessagesHandledBy<OneWordConsumer>().ShouldBe([new OneWordContract("one", "one")]);
+    }
+
+    [Fact]
     public async Task A_throwing_consumer_dead_letters_the_message_with_its_queue_consumer_type_and_exception_type()
     {
         var services = await StartAsync(b => b.Publish<DeadLetterContract>().Subscribe<DeadLetterContract, FailingConsumer>(), Cancellation);
@@ -147,6 +268,16 @@ public abstract class TransportContractTests : IDisposable
     {
         timeout.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    // Each message's text is its routing key, so an assertion shows which keys were delivered.
+    private async Task PublishEachAsync<T>(IPublish<T> publisher, Func<string, string, T> create, params string[] routingKeys)
+        where T : class
+    {
+        foreach (var routingKey in routingKeys)
+        {
+            await publisher.PublishAsync(create(routingKey, routingKey), Cancellation);
+        }
     }
 
     private static ContractRecorder Recorder(IServiceProvider services) => services.GetRequiredService<ContractRecorder>();
